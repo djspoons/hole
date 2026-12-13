@@ -59,6 +59,19 @@ export function createRenderer(canvas, world, { dpr = Math.min(devicePixelRatio,
     groundGeometry,
     cutAway(new THREE.MeshLambertMaterial({ color: 0x9ccc65 }), 'distance(vWorld.xz, hole.xy) < hole.z'),
   );
+  // Grid lines every 2 m, drawn in the Ground's shader so they bend with it and show its shape.
+  const groundCompile = ground.material.onBeforeCompile;
+  ground.material.onBeforeCompile = (shader, r) => {
+    groundCompile(shader, r);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      vec2 cell = vWorld.xz / 2.0;
+      vec2 line = abs(fract(cell - 0.5) - 0.5) / fwidth(cell);
+      float grid = 1.0 - clamp(min(line.x, line.y) - 0.5, 0.0, 1.0);
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.6, grid);`,
+    );
+  };
   ground.receiveShadow = shadows;
   scene.add(ground);
 
