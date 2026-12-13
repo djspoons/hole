@@ -198,20 +198,36 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
     for (const b of blocks) if (((ground === 'flat' && !cubes) || b.shape !== 'ball') && b.level) b.body.sleep();
   }
 
-  // Rapier can move a Block it put to sleep by hand (with sleep(), above) when an awake one presses on it, without
-  // waking it, and a sleeping Block has no contact with the Ground: it sinks into the Ground and then pops out, or falls
-  // through. So a sleeping Block that has moved since the last step is woken.
-  const last = new Float64Array(blocks.length * 3);
-  const remember = (b, p) => last.set([p.x, p.y, p.z], b.id * 3);
-  for (const b of blocks) remember(b, b.body.translation());
-  function wakeMovedSleepers() {
+  // Every Block's position, and whether it is awake, as of the last step. A sleeping Block doesn't move, so only the
+  // awake ones are read back from Rapier each step: reading a position makes a new object, and thousands of them a
+  // step kept the garbage collector busy enough to stutter.
+  const pos = new Float64Array(blocks.length * 3);
+  const awake = new Uint8Array(blocks.length);
+  function readBack(b) {
+    const p = b.body.translation(), k = b.id * 3;
+    pos[k] = p.x;
+    pos[k + 1] = p.y;
+    pos[k + 2] = p.z;
+  }
+  for (const b of blocks) readBack(b);
+  /** Where a Block was at the end of the last step, without asking Rapier. */
+  const positionOf = (b) => ({ x: pos[b.id * 3], y: pos[b.id * 3 + 1], z: pos[b.id * 3 + 2] });
+  // After each step. Rapier can move a Block it put to sleep by hand (with sleep(), above) when an awake one presses
+  // on it, without waking it, and a sleeping Block has no contact with the Ground: it sinks into the Ground and then
+  // pops out, or falls through. So a sleeping Block that is moving is woken.
+  function track() {
     for (const b of blocks) {
       if (b.swallowed) continue;
-      const p = b.body.translation(), k = b.id * 3;
-      if ((p.x !== last[k] || p.y !== last[k + 1] || p.z !== last[k + 2]) && b.body.isSleeping()) b.body.wakeUp();
-      remember(b, p);
+      let up = !b.body.isSleeping();
+      if (!up && b.body.isMoving()) {
+        b.body.wakeUp();
+        up = true;
+      }
+      awake[b.id] = up ? 1 : 0;
+      if (up) readBack(b);
     }
   }
+  track();
 
   const stats = { swallowed: 0, swallowedVolume: 0, lost: 0, steps: 0 };
 
@@ -253,17 +269,19 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
     const r = hole.r;
     for (const b of blocks) {
       if (b.swallowed) continue;
-      const p = b.body.translation();
-      const dx = p.x - hole.x, dz = p.z - hole.z;
+      const k = b.id * 3, x = pos[k], y = pos[k + 1], z = pos[k + 2];
+      const dx = x - hole.x, dz = z - hole.z;
       const over = dx * dx + dz * dz < r * r;
       if (!b.falling && over && b.footprint < r) {
         b.falling = true;
         b.collider.setCollisionGroups(FALLING_GROUPS);
         b.body.wakeUp();
-      } else if (b.falling && !over && p.y - height(p.x, p.z) > Math.min(b.size.x, b.size.y, b.size.z) / 2 - 0.02) {
+        awake[b.id] = 1;
+      } else if (b.falling && !over && y - height(x, z) > Math.min(b.size.x, b.size.y, b.size.z) / 2 - 0.02) {
         b.falling = false;
         b.collider.setCollisionGroups(BLOCK_GROUPS);
         b.body.wakeUp();
+        awake[b.id] = 1;
       }
     }
   }
@@ -271,8 +289,8 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
   function swallow() {
     const swallowedNow = [];
     for (const b of blocks) {
-      if (b.swallowed) continue;
-      const y = b.body.translation().y;
+      if (b.swallowed || !awake[b.id]) continue;
+      const y = pos[b.id * 3 + 1];
       if (!b.falling) {
         // Off the edge of the world (rolled off the Ground's end): gone, but not Swallowed.
         if (y < RULES.lostBelow) {
@@ -310,6 +328,7 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
     cubes,
     height,
     stats,
+    positionOf,
     /** Where the Hole heads; it moves there at holeSpeed. */
     steer(x, z) {
       hole.targetX = x;
@@ -320,7 +339,7 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
       moveHole();
       sortFalling();
       world.step();
-      wakeMovedSleepers();
+      track();
       stats.steps++;
       return swallow();
     },
@@ -341,13 +360,13 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
     },
     /** How many Blocks are still in play, and how many of those are awake (moving, so costing physics time). */
     counts() {
-      let left = 0, awake = 0;
+      let left = 0, moving = 0;
       for (const b of blocks) {
         if (b.swallowed) continue;
         left++;
-        if (!b.body.isSleeping()) awake++;
+        if (awake[b.id]) moving++;
       }
-      return { left, awake };
+      return { left, awake: moving };
     },
     free() {
       world.free();
