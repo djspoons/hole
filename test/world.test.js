@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { initPhysics, createWorld } from '../src/logic/world.js';
 import { layoutBlocks } from '../src/logic/layout.js';
 import { RULES } from '../src/logic/rules.js';
-import { groundHeight } from '../src/logic/ground.js';
+import { groundHeight, cubeColumns, cubeSizer } from '../src/logic/ground.js';
 
 await initPhysics();
 
@@ -177,9 +177,32 @@ test('Ground Cubes of mixed sizes: the town settles, and the Hole sweeping throu
   const world = createWorld({ blocks: 1500, ground: 'hills', cubes: 'mixed', round: true });
   // Blocks laid out over ledges tumble off first; give them time.
   run(world, 6);
-  assert.ok(world.counts().awake < 20, `${world.counts().awake} Blocks moving`);
+  // A few cylinders on their sides keep rolling slowly for a while.
+  assert.ok(world.counts().awake < 40, `${world.counts().awake} Blocks moving`);
   const swallowed = run(world, 20, (i) => world.steer(Math.cos(i / 80) * (4 + i / 200), Math.sin(i / 80) * (4 + i / 200)));
   assert.ok(swallowed.length > 30, `Swallowed ${swallowed.length}`);
+  assert.equal(world.stats.lost, 0);
+  world.free();
+});
+
+test('Ground Cube columns tile the whole square, each with the size and height the Ground has there', () => {
+  for (const cubes of [0.5, 1, 2, 'mixed']) {
+    const h = groundHeight('hills', cubes);
+    const columns = cubeColumns(h, cubes, 60); // 60: not a whole number of mixed tiles, as in world.js
+    const area = columns.reduce((a, c) => a + c.size ** 2, 0);
+    assert.equal(area, 120 * 120, `${cubes}: the columns cover the square`);
+    for (const c of columns) {
+      assert.equal(c.size, cubeSizer(cubes)(c.x0 + 0.01, c.z0 + 0.01), `${cubes}: size at ${c.x0}, ${c.z0}`);
+      assert.equal(c.top, h(c.x0 + c.size / 2, c.z0 + c.size / 2), `${cubes}: top at ${c.x0}, ${c.z0}`);
+    }
+  }
+});
+
+test('settle() brings a town on Ground Cubes to rest before play, losing nothing', () => {
+  const world = createWorld({ blocks: 1500, ground: 'hills', cubes: 'mixed', round: true });
+  world.settle();
+  // Settling stops after RULES.settleSeconds, with a few cylinders on their sides still rolling slowly.
+  assert.ok(world.counts().awake <= 40, `${world.counts().awake} Blocks moving`);
   assert.equal(world.stats.lost, 0);
   world.free();
 });

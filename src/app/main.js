@@ -6,13 +6,14 @@
 // Testing aids, in the address:
 //   ?blocks=N     how many Blocks (default 1000)
 //   ?auto=1       the Autopilot steers the Hole on an outward spiral (what the benchmarks run)
-//   ?ground=flat|hills|bowl   the Ground's shape (default flat)
+//   ?ground=flat|hills|steep|bowl   the Ground's shape (default flat)
 //   ?cubes=1      the Ground is made of Ground Cubes, like a voxel world: their size (0.5, 1 or 2 m), or `mixed`
 //                 for square tiles of each size
 //   ?shapes=mixed|boxes       boxes, balls and cylinders (the default), or boxes only
 //   ?seed=N       the layout's seed
 //   ?dpr=N        drawing resolution; default min(devicePixelRatio, 2)
 //   ?shadows=1    turn on shadows, to see what they cost
+//   ?settle=0     start drawing at once, without letting the town settle first
 
 import { initPhysics, createWorld } from '../logic/world.js';
 import { createAutopilot } from '../logic/autopilot.js';
@@ -31,6 +32,7 @@ const settings = {
   shapes: params.get('shapes') ?? 'mixed',
   dpr: num('dpr', Math.min(devicePixelRatio, 2)),
   shadows: params.get('shadows') === '1',
+  settle: params.get('settle') !== '0',
 };
 
 await initPhysics();
@@ -41,6 +43,16 @@ const world = createWorld({
   cubes: settings.cubes,
   round: settings.shapes !== 'boxes',
 });
+const hud = document.getElementById('hud');
+// Let the town settle before the first frame, so it starts at rest.
+let settled = '';
+if (settings.settle) {
+  hud.textContent = 'Settling…';
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+  const t0 = performance.now();
+  const steps = world.settle();
+  settled = ` · settled ${steps} steps in ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+}
 const canvas = document.getElementById('view');
 const view = createRenderer(canvas, world, settings);
 view.resize();
@@ -58,7 +70,6 @@ const stats = {
 };
 window.holeStats = stats;
 
-const hud = document.getElementById('hud');
 /** A link to this page with one setting changed. */
 function link(key, value, label, here) {
   const a = document.createElement('a');
@@ -78,7 +89,7 @@ const group = (label, items) => {
   links.append(span);
 };
 group('Blocks:', [250, 500, 1000, 2000, 4000, 8000].map((n) => link('blocks', n, n, n === settings.blocks)));
-group('Ground:', ['flat', 'hills', 'bowl'].map((g) => link('ground', g, g, g === settings.ground)));
+group('Ground:', ['flat', 'hills', 'steep', 'bowl'].map((g) => link('ground', g, g, g === settings.ground)));
 group('Cubes:', [
   link('cubes', null, 'off', !settings.cubes),
   ...[0.5, 1, 2, 'mixed'].map((c) => link('cubes', c, c === 'mixed' ? c : `${c} m`, c === settings.cubes)),
@@ -124,7 +135,7 @@ function frame(t) {
     const worst = 1000 / Math.max(...window5s.map(([, d]) => d));
     hud.textContent =
       `${fps.toFixed(0)} fps now · ${worst.toFixed(0)} lowest (5 s) · physics ${avg('physics').toFixed(1)} ms · ` +
-      `draw ${avg('draw').toFixed(1)} ms · ${left} Blocks, ${awake} awake · ${world.stats.swallowed} Swallowed`;
+      `draw ${avg('draw').toFixed(1)} ms · ${left} Blocks, ${awake} awake · ${world.stats.swallowed} Swallowed${settled}`;
   }
 }
 requestAnimationFrame(frame);

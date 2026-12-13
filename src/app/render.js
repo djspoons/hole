@@ -133,6 +133,10 @@ export function createRenderer(canvas, world, { dpr = Math.min(devicePixelRatio,
 
   const m = new THREE.Matrix4(), pos = new THREE.Vector3(), rot = new THREE.Quaternion(), scl = new THREE.Vector3();
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  // The camera follows the Hole across at once, but up and down it eases, about two thirds of the way in
+  // cameraEase seconds, so climbing a hill or dropping off a ledge doesn't jolt the view.
+  let cameraY = world.hole.y;
+  let lastDraw = null;
   const drawnAsleep = new Uint8Array(world.blocks.length); // 1 once a sleeping Block's matrix is up to date
 
   function resize() {
@@ -172,9 +176,13 @@ export function createRenderer(canvas, world, { dpr = Math.min(devicePixelRatio,
       }
       for (const shape of changed) meshes[shape].instanceMatrix.needsUpdate = true;
 
+      const now = performance.now();
+      const dt = lastDraw === null ? 0 : Math.min(0.1, (now - lastDraw) / 1000);
+      lastDraw = now;
+      cameraY += (hole.y - cameraY) * (1 - Math.exp(-dt / RULES.cameraEase));
       const back = 11 + hole.r * 2.2;
-      camera.position.set(hole.x, hole.y + back * 1.1, hole.z + back);
-      camera.lookAt(hole.x, hole.y, hole.z + 1);
+      camera.position.set(hole.x, cameraY + back * 1.1, hole.z + back);
+      camera.lookAt(hole.x, cameraY, hole.z + 1);
       sun.position.set(hole.x - 12, 25, hole.z + 8);
       sun.target.position.set(hole.x, 0, hole.z);
       renderer.render(scene, camera);

@@ -19,6 +19,14 @@ export const RULES = Object.freeze({
   /** A Block that drops below this height without being over the Hole has left the world. */
   lostBelow: -30,
 
+  /** How slowly the camera follows the Hole up and down, seconds (render.js). */
+  cameraEase: 0.6,
+  /** Before the first frame, the page runs the physics until no more than this share of the Blocks (and at least 20)
+   * are still moving, for at most settleSeconds of game time, so a Level starts at rest: Blocks laid out over ledges
+   * have already tipped, and balls have rolled into the hollows. */
+  settledShare: 0.01,
+  settleSeconds: 4,
+
   /** The Arena is a square this far from the centre to each edge. */
   arenaHalf: 40,
 

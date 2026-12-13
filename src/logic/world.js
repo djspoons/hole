@@ -78,7 +78,7 @@ const RIM_GROUPS = groups(RIM, FALLING);
  * @param {object} options
  * @param {number} options.blocks  how many Blocks to lay out
  * @param {number} [options.seed]  layout seed; the same seed gives the same Level
- * @param {'flat'|'hills'|'bowl'} [options.ground]  the Ground's shape (ground.js)
+ * @param {'flat'|'hills'|'steep'|'bowl'} [options.ground]  the Ground's shape (ground.js)
  * @param {number|'mixed'|false} [options.cubes]  make the Ground of Ground Cubes, like a voxel world: their size in
  *   metres, or `mixed` for tiles of different sizes (ground.js). true means RULES.groundCube.
  * @param {boolean} [options.round]  add balls and cylinders to the town
@@ -323,6 +323,21 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
       wakeMovedSleepers();
       stats.steps++;
       return swallow();
+    },
+    /**
+     * Runs the physics with the Hole standing still until few enough Blocks are moving (RULES.settledShare), or for
+     * RULES.settleSeconds of game time. Returns how many steps it took.
+     */
+    settle() {
+      const max = RULES.settleSeconds / RULES.step;
+      const enough = Math.max(20, blocks.length * RULES.settledShare);
+      let n = 0;
+      while (n < max && this.counts().awake > enough) {
+        this.step();
+        n++;
+      }
+      stats.steps -= n;
+      return n;
     },
     /** How many Blocks are still in play, and how many of those are awake (moving, so costing physics time). */
     counts() {

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The shape of the Ground: its height at any point. `flat` is level everywhere; `hills` rolls gently, so balls and
-// cylinders roll into the hollows while boxes stay put; `bowl` slopes up from the centre on every side, so whatever
-// rolls ends up in the middle. Gentle on purpose: boxes (friction 0.6) hold on any slope here.
+// cylinders roll into the hollows while boxes stay put; `steep` is hills twice as high, where balls and cylinders roll far; `bowl` slopes up from the centre on every side, so whatever
+// rolls ends up in the middle. All but `steep` are gentle on purpose: boxes (friction 0.6) hold on their slopes.
 //
 // The page draws the same shape on the GPU, so each Ground also gives its height function as GLSL (render.js).
 //
@@ -16,6 +16,12 @@ export const GROUNDS = {
     // Two crossing waves, about 16 m from hollow to hollow and up to 1.2 m from hollow to crest.
     height: (x, z) => 0.6 * Math.sin(x * 0.4) * Math.cos(z * 0.35) + 0.25 * Math.sin((x + z) * 0.21),
     glsl: 'return 0.6 * sin(p.x * 0.4) * cos(p.y * 0.35) + 0.25 * sin((p.x + p.y) * 0.21);',
+  },
+  steep: {
+    // The same waves as hills, twice as high: up to about 3.4 m from hollow to crest, and slopes up to about 32°, right
+    // where boxes would start to slide (friction holds them to about 31°). Balls and cylinders roll a long way.
+    height: (x, z) => 1.2 * Math.sin(x * 0.4) * Math.cos(z * 0.35) + 0.5 * Math.sin((x + z) * 0.21),
+    glsl: 'return 1.2 * sin(p.x * 0.4) * cos(p.y * 0.35) + 0.5 * sin((p.x + p.y) * 0.21);',
   },
   bowl: {
     // 0.32 m higher 10 m out, 5 m higher at the middle of the Arena's sides (40 m out), about 14° steep there.
@@ -92,12 +98,15 @@ export function cubeColumns(height, cubes, half) {
   const out = [];
   const smallest = cubes === 'mixed' ? Math.min(...MIXED_SIZES) : cubes;
   const tile = cubes === 'mixed' ? MIXED_TILE : 2 * half;
-  // Walk tile by tile; in each tile, every column of that tile's size.
-  for (let tx = -half; tx < half; tx += tile)
-    for (let tz = -half; tz < half; tz += tile) {
+  // Walk tile by tile, the tiles lined up with cubeSizer's (on multiples of the tile size), clipped to the square; in
+  // each tile, every column of that tile's size.
+  const first = Math.floor(-half / tile) * tile;
+  for (let tx = first; tx < half; tx += tile)
+    for (let tz = first; tz < half; tz += tile) {
       const c = size(tx + 0.001, tz + 0.001);
-      for (let x0 = tx; x0 < Math.min(tx + tile, half) - 1e-9; x0 += c)
-        for (let z0 = tz; z0 < Math.min(tz + tile, half) - 1e-9; z0 += c) {
+      const x1 = Math.min(tx + tile, half) - 1e-9, z1 = Math.min(tz + tile, half) - 1e-9;
+      for (let x0 = Math.max(tx, Math.floor(-half / c) * c); x0 < x1; x0 += c)
+        for (let z0 = Math.max(tz, Math.floor(-half / c) * c); z0 < z1; z0 += c) {
           const top = height(x0 + c / 2, z0 + c / 2);
           const sides = [];
           for (const [nx, nz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
