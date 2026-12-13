@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 The Hole contributors -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Hole: block physics prototype</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f2; font: 14px/1.3 -apple-system, system-ui, sans-serif; }
+  #view { display: block; width: 100vw; height: 100vh; touch-action: none; -webkit-user-select: none; user-select: none; }
+  #bar { position: fixed; left: 0; right: 0; top: env(safe-area-inset-top); padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 4px 14px;
+         background: rgba(255,255,255,.75); pointer-events: none; }
+  #hud { font-variant-numeric: tabular-nums; }
+  #links { pointer-events: auto; display: flex; gap: 10px; }
+  #links a { color: #29335c; }
+  #links a.here { font-weight: 700; text-decoration: none; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="bar">
+  <span id="hud">Loading…</span>
+  <span id="links"><span id="counts" style="display:flex;gap:8px">Blocks:</span><a id="auto"></a></span>
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>
