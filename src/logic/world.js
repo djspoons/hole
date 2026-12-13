@@ -101,43 +101,51 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
       : [groundMesh(height, half + 20, RULES.groundCell)];
   for (const d of groundDescs) world.createCollider(d.setFriction(RULES.friction).setCollisionGroups(GROUND_GROUPS));
 
-  const hole = { x: 0, y: height(0, 0), z: 0, r: RULES.holeStartRadius, targetX: 0, targetZ: 0 };
+  // r is the Hole's radius now; it grows towards targetR (growEase), so swallowing something big doesn't make it jump.
+  const hole = { x: 0, y: height(0, 0), z: 0, r: RULES.holeStartRadius, targetR: RULES.holeStartRadius, targetX: 0, targetZ: 0 };
   const rimBody = world.createRigidBody(
     RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, hole.y, 0),
   );
-  let rimColliders = [];
-  let rimRadius = 0;
-  let rimSpots = []; // each wall's centre, relative to the Hole's centre
+  // The Rim: rimSegments walls round the shaft, and a floor, all made once and resized as the Hole grows.
+  const rimColliders = [];
+  const rimSpots = []; // each wall's centre, relative to the Hole's centre, and the height of its top
+  const wallHeight = RULES.holeDepth + RULES.wallReach;
   function buildRim() {
-    for (const c of rimColliders) world.removeCollider(c, false);
-    rimColliders = [];
-    const n = RULES.rimSegments, t = RULES.rimThickness, depth = RULES.holeDepth;
-    const r = hole.r;
-    rimSpots = [];
-    const halfWidth = (r + t) * Math.tan(Math.PI / n);
+    const n = RULES.rimSegments;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2;
-      const cx = Math.cos(a) * (r + t / 2), cz = Math.sin(a) * (r + t / 2);
       // The wall's long side runs along the tangent: rotate it about y so its local x axis is the tangent.
       const yaw = -a + Math.PI / 2;
       // Each wall reaches wallReach below the shaft's floor too: on sloping Ground a wall's top can sit higher than
       // the Hole's centre, and its bottom must still meet the floor, or a Block could slip out under it.
-      const wall = depth + RULES.wallReach;
-      const desc = RAPIER.ColliderDesc.cuboid(halfWidth, wall / 2, t / 2)
-        .setTranslation(cx, -wall / 2, cz)
+      const desc = RAPIER.ColliderDesc.cuboid(1, wallHeight / 2, RULES.rimThickness / 2)
         .setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) })
         // Frictionless, or the moving Rim drags whatever rests on its top edge along with the Hole.
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setCollisionGroups(RIM_GROUPS);
       rimColliders.push(world.createCollider(desc, rimBody));
-      rimSpots.push({ x: cx, z: cz, top: height(hole.x + cx, hole.z + cz) });
+      rimSpots.push({ a, x: 0, z: 0, top: hole.y });
     }
-    const floor = RAPIER.ColliderDesc.cuboid(r + t, 0.5, r + t)
-      .setTranslation(0, -depth - 0.5, 0)
+    const floor = RAPIER.ColliderDesc.cuboid(1, 0.5, 1)
+      .setTranslation(0, -RULES.holeDepth - 0.5, 0)
       .setCollisionGroups(RIM_GROUPS);
     rimColliders.push(world.createCollider(floor, rimBody));
-    rimRadius = r;
+    resizeRim();
+    for (const spot of rimSpots) spot.top = height(hole.x + spot.x, hole.z + spot.z);
+  }
+  /** Fits the Rim to the Hole's radius: each wall moved out and widened, the floor widened. */
+  function resizeRim() {
+    const n = RULES.rimSegments, t = RULES.rimThickness, r = hole.r;
+    const halfWidth = (r + t) * Math.tan(Math.PI / n);
+    for (let i = 0; i < n; i++) {
+      const spot = rimSpots[i];
+      spot.x = Math.cos(spot.a) * (r + t / 2);
+      spot.z = Math.sin(spot.a) * (r + t / 2);
+      rimColliders[i].setHalfExtents({ x: halfWidth, y: wallHeight / 2, z: t / 2 });
+      rimColliders[i].setTranslationWrtParent({ x: spot.x, y: spot.top - hole.y - wallHeight / 2, z: spot.z });
+    }
+    rimColliders[n].setHalfExtents({ x: r + t, y: 0.5, z: r + t });
   }
   buildRim();
 
@@ -232,6 +240,10 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
   const stats = { swallowed: 0, swallowedVolume: 0, lost: 0, steps: 0 };
 
   function moveHole() {
+    if (hole.r < hole.targetR) {
+      hole.r = Math.min(hole.targetR, hole.r + (hole.targetR - hole.r) * (1 - Math.exp(-RULES.step / RULES.growEase)) + 1e-4);
+      resizeRim();
+    }
     const dx = hole.targetX - hole.x, dz = hole.targetZ - hole.z;
     const d = Math.hypot(dx, dz);
     const max = RULES.holeSpeed * RULES.step;
@@ -315,8 +327,7 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
     if (swallowedNow.length) {
       // The Hole grows with what it has swallowed: its area grows in step with the volume.
       const area = Math.PI * RULES.holeStartRadius ** 2 + stats.swallowedVolume * RULES.growthPerVolume;
-      hole.r = Math.min(RULES.holeMaxRadius, Math.sqrt(area / Math.PI));
-      if (hole.r > rimRadius * 1.04) buildRim();
+      hole.targetR = Math.min(RULES.holeMaxRadius, Math.sqrt(area / Math.PI));
     }
     return swallowedNow;
   }

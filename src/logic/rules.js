@@ -34,6 +34,8 @@ export const RULES = Object.freeze({
   holeMaxRadius: 6,
   /** Square metres of Hole gained per cubic metre Swallowed. */
   growthPerVolume: 0.6,
+  /** How quickly the Hole grows to its new size after Swallowing: about two thirds of the way in this many seconds. */
+  growEase: 0.35,
   /** Top speed of the Hole, metres per second. */
   holeSpeed: 7,
   /** How deep the shaft below the Hole goes, and how deep a Block sinks before it is Swallowed. */
