@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 
-export function listenForSteering(canvas, camera, onTarget) {
+export function listenForSteering(canvas, camera, groundLevel, onTarget) {
   const ray = new THREE.Raycaster();
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const ndc = new THREE.Vector2(), hit = new THREE.Vector3();
@@ -34,6 +34,8 @@ export function listenForSteering(canvas, camera, onTarget) {
   return function update() {
     if (!last) return;
     ray.setFromCamera(last, camera);
+    // A flat plane at the Ground's height under the Hole: near enough on gentle slopes.
+    plane.constant = -groundLevel();
     if (ray.ray.intersectPlane(plane, hit)) onTarget(hit.x, hit.z);
   };
 }

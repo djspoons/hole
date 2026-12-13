@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { initPhysics, createWorld } from '../src/logic/world.js';
 import { layoutBlocks } from '../src/logic/layout.js';
 import { RULES } from '../src/logic/rules.js';
+import { groundHeight } from '../src/logic/ground.js';
 
 await initPhysics();
 
@@ -77,5 +78,51 @@ test('Blocks the Hole is not under never fall through the Ground', () => {
   const world = createWorld({ blocks: 300, sleep: false });
   run(world, 3);
   for (const b of world.blocks) assert.ok(b.body.translation().y > 0, `Block ${b.id} is above the Ground`);
+  world.free();
+});
+
+test('balls and cylinders are Swallowed like boxes, and a cylinder too wide for the Hole is not', () => {
+  const ball = { shape: 'ball', x: 5, y: 0.3, z: 0, q: { x: 0, y: 0, z: 0, w: 1 }, sx: 0.6, sy: 0.6, sz: 0.6, colour: 0 };
+  const drum = { shape: 'cylinder', x: -5, y: 0.5, z: 0, q: { x: 0, y: 0, z: 0, w: 1 }, sx: 2.2, sy: 1, sz: 2.2, colour: 0 };
+  const world = createWorld({ layout: [ball, drum] });
+  world.steer(5, 0);
+  assert.deepEqual(run(world, 2).map((b) => b.id), [0]);
+  world.steer(-5, 0);
+  run(world, 3);
+  assert.equal(world.blocks[1].swallowed, false);
+  world.free();
+});
+
+for (const ground of ['hills', 'bowl']) {
+  test(`on ${ground} Ground, a laid-out town of boxes stays where it is put`, () => {
+    const world = createWorld({ blocks: 600, ground });
+    const before = world.blocks.map((b) => ({ ...b.body.translation() }));
+    run(world, 2);
+    const moved = world.blocks.filter((b, i) => Math.hypot(b.body.translation().x - before[i].x, b.body.translation().z - before[i].z) > 0.05);
+    assert.ok(moved.length < 6, `${moved.length} boxes moved`);
+    world.free();
+  });
+
+  test(`on ${ground} Ground, the Hole Swallows a box on a slope`, () => {
+    const h = groundHeight(ground);
+    const [x, z] = [9, 4];
+    // A crate whose underside meets the Ground's tangent plane closely enough; it may settle a little.
+    const world = createWorld({ ground, layout: [crate(x, z, 0.6, h(x, z) + 0.32)] });
+    world.steer(x, z);
+    assert.deepEqual(run(world, 4).map((b) => b.id), [0]);
+    world.free();
+  });
+}
+
+test('on hills, loose balls roll downhill, then come to rest', () => {
+  const world = createWorld({ blocks: 3000, ground: 'hills', round: true });
+  const balls = world.blocks.filter((b) => b.shape === 'ball');
+  assert.ok(balls.length > 50);
+  const start = balls.map((b) => b.body.translation().y);
+  run(world, 30);
+  const left = balls.filter((b) => !b.swallowed);
+  const dropped = left.filter((b) => b.body.translation().y < start[balls.indexOf(b)] - 0.05);
+  assert.ok(dropped.length > left.length / 3, `${dropped.length} of ${left.length} balls rolled downhill`);
+  assert.ok(world.counts().awake < 60, `${world.counts().awake} Blocks still moving`);
   world.free();
 });

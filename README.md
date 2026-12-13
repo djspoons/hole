@@ -7,7 +7,8 @@ Like [Snakes](https://github.com/djspoons/snakes): browser only, no server, GPL,
 
 Today this repository holds one prototype, which answers **can the physics of a few thousand blocks be simulated
 and drawn in a browser at 60 fps?** The answer, with the numbers, is in
-[`research/reports/block-physics-2026-12-12.md`](research/reports/block-physics-2026-12-12.md).
+[`research/reports/block-physics-2026-12-12.md`](research/reports/block-physics-2026-12-12.md), and for curved Ground
+with balls and cylinders in [`block-physics-curved-2026-12-12.md`](research/reports/block-physics-curved-2026-12-12.md).
 
 ## Layout
 
@@ -24,15 +25,15 @@ REUSE.toml  which license applies to which path
 ```
 
 In `src/logic/`, `rules.js` holds every tuned number; `world.js` is one Level's simulation (Ground, Blocks, Hole,
-Rim); `layout.js` lays out the town; `autopilot.js` steers the Hole for benchmarks. In `src/app/`, `main.js` runs the
+Rim); `ground.js` the Ground's shape (flat, hills, bowl); `layout.js` lays out the town of boxes, balls and cylinders; `autopilot.js` steers the Hole for benchmarks. In `src/app/`, `main.js` runs the
 frame loop and the on-screen line; `render.js` draws with three.js; `input.js` turns a finger into steering.
 
 **How the Hole works.** Physics is [Rapier](https://rapier.rs) (3D, WebAssembly). The Ground stays solid
 everywhere. A Block that fits through the Hole, with its centre over it, stops colliding with the Ground and
 collides with the Rim instead: a frictionless ring of walls that lines the shaft below the Hole and moves with it.
-The Rim's top edge is level with the Ground, so a Block half over the edge tips in, and one too long to fit bridges the
+The Rim's top edge meets the Ground all round, so a Block half over the edge tips in, and one too long to fit bridges the
 Hole until it moves on. Below the Swallow Depth a Block is Swallowed and removed. The drawing does the same trick:
-the Ground is a ring whose inner edge is the Hole, and it hides whatever is below it.
+the Ground's shader leaves out a disc where the Hole is, and the Ground hides whatever is below it.
 
 ## Working on it
 
@@ -45,16 +46,17 @@ npm test         # the logic tests
 npm run build    # dist/, a static site
 ```
 
-**Testing aids**, in the address: `?blocks=N` (default 1000), `?auto=1` (the Autopilot steers), `?seed=N`,
+**Testing aids**, in the address: `?blocks=N` (default 1000), `?auto=1` (the Autopilot steers),
+`?ground=flat|hills|bowl`, `?shapes=mixed|boxes` (default mixed: boxes, balls and cylinders), `?seed=N`,
 `?dpr=N` (drawing resolution, default `min(devicePixelRatio, 2)`), `?shadows=1`. The line at the top shows the frame
 rate now and the lowest in the last 5 seconds, the milliseconds spent on physics and on drawing each frame, and how
-many Blocks are left and awake. Links there switch Block counts and the Autopilot.
+many Blocks are left and awake. Links there switch Block counts, Ground, shapes and the Autopilot.
 
 **Benchmarks:**
 
 ```bash
-npm run bench                          # physics alone, in Node: --counts 250,1000 --seconds 30 --no-sleep
-npm run bench-browser                  # the page in Playwright's Chromium: --counts --seconds --dpr --headed
+npm run bench          # physics alone, in Node: --counts 250,1000 --seconds 30 --no-sleep --grounds --shapes
+npm run bench-browser  # the page in Playwright's Chromium: --counts --seconds --dpr --query --headed
 ```
 
 ## License

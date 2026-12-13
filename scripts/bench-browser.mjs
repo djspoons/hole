@@ -8,6 +8,7 @@
 //   --seconds 20             how long to measure each, after a 3 s warm-up
 //   --headed                 show the window (a real GPU, where the machine has one)
 //   --dpr 2                  drawing resolution passed as ?dpr=
+//   --query ground=hills     more of the page's address settings, e.g. ground=bowl&shapes=boxes
 //
 // Headless Chromium on a machine with no GPU draws WebGL in software (SwiftShader), so the draw times it reports
 // are far worse than a real device's. The physics times are real CPU times, on this machine's CPU.
@@ -25,6 +26,7 @@ const counts = arg('counts', '250,500,1000,2000,4000').split(',').map(Number);
 const seconds = Number(arg('seconds', 20));
 const dpr = Number(arg('dpr', 1));
 const headed = process.argv.includes('--headed');
+const query = arg('query', '');
 
 const ctx = await context({ ...options, outfile: 'src/main.js', logLevel: 'error' });
 const { port } = await ctx.serve({ servedir: 'src', port: 0, host: '127.0.0.1' });
@@ -43,7 +45,7 @@ console.log(`Chromium ${browser.version()}, WebGL renderer: ${gl}, ${seconds} s 
 
 const rows = [];
 for (const n of counts) {
-  await page.goto(`http://127.0.0.1:${port}/?blocks=${n}&auto=1&dpr=${dpr}`);
+  await page.goto(`http://127.0.0.1:${port}/?blocks=${n}&auto=1&dpr=${dpr}&${query}`);
   await page.waitForFunction(() => window.holeStats?.frames.length > 10, null, { timeout: 60000 });
   await page.waitForTimeout(3000);
   await page.evaluate(() => window.holeStats.reset());

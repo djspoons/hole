@@ -6,6 +6,8 @@
 // Testing aids, in the address:
 //   ?blocks=N     how many Blocks (default 1000)
 //   ?auto=1       the Autopilot steers the Hole on an outward spiral (what the benchmarks run)
+//   ?ground=flat|hills|bowl   the Ground's shape (default flat)
+//   ?shapes=mixed|boxes       boxes, balls and cylinders (the default), or boxes only
 //   ?seed=N       the layout's seed
 //   ?dpr=N        drawing resolution; default min(devicePixelRatio, 2)
 //   ?shadows=1    turn on shadows, to see what they cost
@@ -22,17 +24,24 @@ const settings = {
   blocks: num('blocks', 1000),
   auto: params.get('auto') === '1',
   seed: num('seed', 1),
+  ground: params.get('ground') ?? 'flat',
+  shapes: params.get('shapes') ?? 'mixed',
   dpr: num('dpr', Math.min(devicePixelRatio, 2)),
   shadows: params.get('shadows') === '1',
 };
 
 await initPhysics();
-const world = createWorld({ blocks: settings.blocks, seed: settings.seed });
+const world = createWorld({
+  blocks: settings.blocks,
+  seed: settings.seed,
+  ground: settings.ground,
+  round: settings.shapes !== 'boxes',
+});
 const canvas = document.getElementById('view');
 const view = createRenderer(canvas, world, settings);
 view.resize();
 addEventListener('resize', view.resize);
-const steerByFinger = listenForSteering(canvas, view.camera, (x, z) => world.steer(x, z));
+const steerByFinger = listenForSteering(canvas, view.camera, () => world.hole.y, (x, z) => world.steer(x, z));
 const autopilot = settings.auto ? createAutopilot() : null;
 
 // Measurements, kept for the on-screen line and for scripts/bench-browser.mjs (window.holeStats).
@@ -46,23 +55,28 @@ const stats = {
 window.holeStats = stats;
 
 const hud = document.getElementById('hud');
-for (const n of [250, 500, 1000, 2000, 4000, 8000]) {
+/** A link to this page with one setting changed. */
+function link(key, value, label, here) {
   const a = document.createElement('a');
   const p = new URLSearchParams(location.search);
-  p.set('blocks', n);
+  if (value === null) p.delete(key);
+  else p.set(key, value);
   a.href = '?' + p;
-  a.textContent = n;
-  if (n === settings.blocks) a.className = 'here';
-  document.getElementById('counts').append(a);
+  a.textContent = label;
+  if (here) a.className = 'here';
+  return a;
 }
-const auto = document.getElementById('auto');
-{
-  const p = new URLSearchParams(location.search);
-  if (settings.auto) p.delete('auto');
-  else p.set('auto', '1');
-  auto.href = '?' + p;
-  auto.textContent = settings.auto ? 'Autopilot on' : 'Autopilot off';
-}
+const links = document.getElementById('links');
+const group = (label, items) => {
+  const span = document.createElement('span');
+  span.className = 'group';
+  span.append(label, ...items);
+  links.append(span);
+};
+group('Blocks:', [250, 500, 1000, 2000, 4000, 8000].map((n) => link('blocks', n, n, n === settings.blocks)));
+group('Ground:', ['flat', 'hills', 'bowl'].map((g) => link('ground', g, g, g === settings.ground)));
+group('Shapes:', ['mixed', 'boxes'].map((g) => link('shapes', g, g, g === settings.shapes)));
+group('', [link('auto', settings.auto ? null : '1', settings.auto ? 'Autopilot on' : 'Autopilot off', settings.auto)]);
 
 let lastT = null, carry = 0;
 const window5s = []; // [time, dt] over the last 5 seconds, for the lowest frame rate

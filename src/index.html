@@ -13,7 +13,8 @@
   #bar { position: fixed; left: 0; right: 0; top: env(safe-area-inset-top); padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 4px 14px;
          background: rgba(255,255,255,.75); pointer-events: none; }
   #hud { font-variant-numeric: tabular-nums; }
-  #links { pointer-events: auto; display: flex; gap: 10px; }
+  #links { pointer-events: auto; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  #links .group { display: flex; gap: 8px; }
   #links a { color: #29335c; }
   #links a.here { font-weight: 700; text-decoration: none; }
 </style>
@@ -22,7 +23,7 @@
 <canvas id="view"></canvas>
 <div id="bar">
   <span id="hud">Loading…</span>
-  <span id="links"><span id="counts" style="display:flex;gap:8px">Blocks:</span><a id="auto"></a></span>
+  <span id="links"></span>
 </div>
 <script type="module" src="main.js"></script>
 </body>

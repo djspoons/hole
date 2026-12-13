@@ -13,6 +13,30 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { RULES } from './rules.js';
 import { layoutBlocks } from './layout.js';
+import { groundHeight } from './ground.js';
+
+// The Ground as a triangle mesh over a square grid of `cell`-metre squares, `half` metres from the centre to each edge.
+function groundMesh(height, half, cell) {
+  const n = Math.ceil((2 * half) / cell);
+  const vertices = new Float32Array((n + 1) * (n + 1) * 3);
+  for (let i = 0; i <= n; i++)
+    for (let j = 0; j <= n; j++) {
+      const x = -half + i * cell, z = -half + j * cell, k = (i * (n + 1) + j) * 3;
+      vertices[k] = x;
+      vertices[k + 1] = height(x, z);
+      vertices[k + 2] = z;
+    }
+  const indices = new Uint32Array(n * n * 6);
+  let k = 0;
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < n; j++) {
+      const a = i * (n + 1) + j, b = a + n + 1;
+      // Wound so the faces look up (+y).
+      indices.set([a, a + 1, b, b, a + 1, b + 1], k);
+      k += 6;
+    }
+  return RAPIER.ColliderDesc.trimesh(vertices, indices);
+}
 
 function smallestFaceHalfDiagonal(a, b, c) {
   const [x, y] = [a, b, c].sort((p, q) => p - q);
@@ -38,32 +62,38 @@ const RIM_GROUPS = groups(RIM, FALLING);
  * @param {object} options
  * @param {number} options.blocks  how many Blocks to lay out
  * @param {number} [options.seed]  layout seed; the same seed gives the same Level
+ * @param {'flat'|'hills'|'bowl'} [options.ground]  the Ground's shape (ground.js)
+ * @param {boolean} [options.round]  add balls and cylinders to the town
  * @param {object[]} [options.layout]  the Blocks themselves, as layoutBlocks returns them, in place of a laid-out
  *   town (for tests)
  * @param {boolean} [options.sleep]  let Blocks at rest sleep (the default). false keeps every Block awake: the
  *   benchmarks' worst case, as if everything in the Level were moving at once.
  */
-export function createWorld({ blocks: count, seed = 1, layout, sleep = true }) {
+export function createWorld({ blocks: count, seed = 1, ground = 'flat', round = false, layout, sleep = true }) {
+  const height = groundHeight(ground);
   const world = new RAPIER.World({ x: 0, y: -RULES.gravity, z: 0 });
   world.timestep = RULES.step;
 
   const half = RULES.arenaHalf;
-  world.createCollider(
-    RAPIER.ColliderDesc.cuboid(half + 20, 1, half + 20)
-      .setTranslation(0, -1, 0)
-      .setFriction(RULES.friction)
-      .setCollisionGroups(GROUND_GROUPS),
-  );
+  const groundDesc =
+    ground === 'flat'
+      ? RAPIER.ColliderDesc.cuboid(half + 20, 1, half + 20).setTranslation(0, -1, 0)
+      : groundMesh(height, half + 20, RULES.groundCell);
+  world.createCollider(groundDesc.setFriction(RULES.friction).setCollisionGroups(GROUND_GROUPS));
 
-  const hole = { x: 0, z: 0, r: RULES.holeStartRadius, targetX: 0, targetZ: 0 };
-  const rimBody = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, 0));
+  const hole = { x: 0, y: height(0, 0), z: 0, r: RULES.holeStartRadius, targetX: 0, targetZ: 0 };
+  const rimBody = world.createRigidBody(
+    RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, hole.y, 0),
+  );
   let rimColliders = [];
   let rimRadius = 0;
+  let rimSpots = []; // each wall's centre, relative to the Hole's centre
   function buildRim() {
     for (const c of rimColliders) world.removeCollider(c, false);
     rimColliders = [];
     const n = RULES.rimSegments, t = RULES.rimThickness, depth = RULES.holeDepth;
     const r = hole.r;
+    rimSpots = [];
     const halfWidth = (r + t) * Math.tan(Math.PI / n);
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2;
@@ -78,6 +108,7 @@ export function createWorld({ blocks: count, seed = 1, layout, sleep = true }) {
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setCollisionGroups(RIM_GROUPS);
       rimColliders.push(world.createCollider(desc, rimBody));
+      rimSpots.push({ x: cx, z: cz });
     }
     const floor = RAPIER.ColliderDesc.cuboid(r + t, 0.5, r + t)
       .setTranslation(0, -depth - 0.5, 0)
@@ -89,15 +120,26 @@ export function createWorld({ blocks: count, seed = 1, layout, sleep = true }) {
 
   /** @type {{id:number, body:any, size:{x:number,y:number,z:number}, fits:boolean, falling:boolean, colour:number, swallowed:boolean}[]} */
   const blocks = [];
-  for (const spec of layout ?? layoutBlocks({ count, seed })) {
+  for (const spec of layout ?? layoutBlocks({ count, seed, height, round })) {
+    const shape = spec.shape ?? 'box';
     const body = world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(spec.x, spec.y, spec.z)
-        .setRotation({ x: 0, y: Math.sin(spec.yaw / 2), z: 0, w: Math.cos(spec.yaw / 2) })
+        .setRotation(spec.q ?? { x: 0, y: Math.sin((spec.yaw ?? 0) / 2), z: 0, w: Math.cos((spec.yaw ?? 0) / 2) })
+        // Rapier has no rolling resistance, so a ball in a hollow would rock for ever: damp its spin (and a little of
+        // its speed) instead.
+        .setAngularDamping(shape === 'box' ? 0 : RULES.rollDamping)
+        .setLinearDamping(shape === 'box' ? 0 : RULES.rollDamping / 4)
         .setCanSleep(sleep),
     );
+    const desc =
+      shape === 'ball'
+        ? RAPIER.ColliderDesc.ball(spec.sx / 2)
+        : shape === 'cylinder'
+          ? RAPIER.ColliderDesc.cylinder(spec.sy / 2, spec.sx / 2)
+          : RAPIER.ColliderDesc.cuboid(spec.sx / 2, spec.sy / 2, spec.sz / 2);
     const collider = world.createCollider(
-      RAPIER.ColliderDesc.cuboid(spec.sx / 2, spec.sy / 2, spec.sz / 2)
+      desc
         .setDensity(1)
         .setFriction(RULES.friction)
         .setRestitution(0.05)
@@ -106,12 +148,18 @@ export function createWorld({ blocks: count, seed = 1, layout, sleep = true }) {
     );
     blocks.push({
       id: blocks.length,
+      shape,
       body,
       collider,
       size: { x: spec.sx, y: spec.sy, z: spec.sz },
       // Half the diagonal of its smallest face: the narrowest way it could go through the Hole.
-      footprint: smallestFaceHalfDiagonal(spec.sx, spec.sy, spec.sz),
-      volume: spec.sx * spec.sy * spec.sz,
+      footprint: shape === 'box' ? smallestFaceHalfDiagonal(spec.sx, spec.sy, spec.sz) : spec.sx / 2,
+      volume:
+        shape === 'ball'
+          ? (Math.PI / 6) * spec.sx ** 3
+          : shape === 'cylinder'
+            ? (Math.PI / 4) * spec.sx ** 2 * spec.sy
+            : spec.sx * spec.sy * spec.sz,
       falling: false,
       swallowed: false,
       colour: spec.colour,
@@ -121,10 +169,11 @@ export function createWorld({ blocks: count, seed = 1, layout, sleep = true }) {
   // so after one step (which finds every resting contact) each Block sleeps until something disturbs it.
   if (sleep) {
     world.step();
-    for (const b of blocks) b.body.sleep();
+    // On sloping Ground, balls are left awake to roll downhill and settle.
+    for (const b of blocks) if (ground === 'flat' || b.shape !== 'ball') b.body.sleep();
   }
 
-  const stats = { swallowed: 0, swallowedVolume: 0, steps: 0 };
+  const stats = { swallowed: 0, swallowedVolume: 0, lost: 0, steps: 0 };
 
   function moveHole() {
     const dx = hole.targetX - hole.x, dz = hole.targetZ - hole.z;
@@ -140,7 +189,17 @@ export function createWorld({ blocks: count, seed = 1, layout, sleep = true }) {
     const lim = half - hole.r;
     hole.x = Math.max(-lim, Math.min(lim, hole.x));
     hole.z = Math.max(-lim, Math.min(lim, hole.z));
-    rimBody.setNextKinematicTranslation({ x: hole.x, y: 0, z: hole.z });
+    // The Rim's body sits at Ground level under the Hole's centre. On sloping Ground each wall is raised or lowered
+    // so its top meets the Ground where the wall is: its top edge then follows the Ground round the Hole's edge.
+    hole.y = height(hole.x, hole.z);
+    rimBody.setNextKinematicTranslation({ x: hole.x, y: hole.y, z: hole.z });
+    if (ground !== 'flat') {
+      for (let i = 0; i < rimSpots.length; i++) {
+        const { x, z } = rimSpots[i];
+        const top = height(hole.x + x, hole.z + z) - hole.y;
+        rimColliders[i].setTranslationWrtParent({ x, y: top - RULES.holeDepth / 2, z });
+      }
+    }
   }
 
   // Which Blocks are Falling: those that fit through the Hole with their centre over it. A Falling Block that
@@ -156,7 +215,7 @@ export function createWorld({ blocks: count, seed = 1, layout, sleep = true }) {
         b.falling = true;
         b.collider.setCollisionGroups(FALLING_GROUPS);
         b.body.wakeUp();
-      } else if (b.falling && !over && p.y > Math.min(b.size.x, b.size.y, b.size.z) / 2 - 0.02) {
+      } else if (b.falling && !over && p.y - height(p.x, p.z) > Math.min(b.size.x, b.size.y, b.size.z) / 2 - 0.02) {
         b.falling = false;
         b.collider.setCollisionGroups(BLOCK_GROUPS);
         b.body.wakeUp();
@@ -167,8 +226,20 @@ export function createWorld({ blocks: count, seed = 1, layout, sleep = true }) {
   function swallow() {
     const swallowedNow = [];
     for (const b of blocks) {
-      if (b.swallowed || !b.falling) continue;
-      if (b.body.translation().y < -RULES.swallowDepth) {
+      if (b.swallowed) continue;
+      const y = b.body.translation().y;
+      if (!b.falling) {
+        // Off the edge of the world (rolled off the Ground's end): gone, but not Swallowed.
+        if (y < RULES.lostBelow) {
+          b.swallowed = true;
+          b.lost = true;
+          world.removeRigidBody(b.body);
+          b.body = b.collider = null;
+          stats.lost++;
+        }
+        continue;
+      }
+      if (y < hole.y - RULES.swallowDepth) {
         b.swallowed = true;
         world.removeRigidBody(b.body);
         b.body = null;
@@ -190,6 +261,8 @@ export function createWorld({ blocks: count, seed = 1, layout, sleep = true }) {
   return {
     blocks,
     hole,
+    ground,
+    height,
     stats,
     /** Where the Hole heads; it moves there at holeSpeed. */
     steer(x, z) {

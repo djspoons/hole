@@ -10,6 +10,13 @@ export const RULES = Object.freeze({
   gravity: 9.81 * 1.5,
   friction: 0.6,
 
+  /** Spin damping for balls and cylinders, so a rolling one slows and stops (Rapier has no rolling resistance). */
+  rollDamping: 1.5,
+  /** Grid size of a curved Ground's triangle mesh, metres. */
+  groundCell: 1,
+  /** A Block that drops below this height without being over the Hole has left the world. */
+  lostBelow: -30,
+
   /** The Arena is a square this far from the centre to each edge. */
   arenaHalf: 40,
 
