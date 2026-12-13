@@ -9,7 +9,8 @@ Today this repository holds one prototype, which answers **can the physics of a 
 and drawn in a browser at 60 fps?** The answer, with the numbers, is in
 [`research/reports/block-physics-2026-12-12.md`](research/reports/block-physics-2026-12-12.md), and for curved Ground
 with balls and cylinders in [`block-physics-curved-2026-12-12.md`](research/reports/block-physics-curved-2026-12-12.md),
-and for Ground made of cubes in [`block-physics-cubes-2026-12-13.md`](research/reports/block-physics-cubes-2026-12-13.md).
+for Ground made of cubes in [`block-physics-cubes-2026-12-13.md`](research/reports/block-physics-cubes-2026-12-13.md),
+and for cube sizes in [`block-physics-cube-sizes-2026-12-13.md`](research/reports/block-physics-cube-sizes-2026-12-13.md).
 
 ## Layout
 
@@ -48,7 +49,8 @@ npm run build    # dist/, a static site
 ```
 
 **Testing aids**, in the address: `?blocks=N` (default 1000), `?auto=1` (the Autopilot steers),
-`?ground=flat|hills|bowl`, `?cubes=1` (the Ground is made of cubes, like a voxel world), `?shapes=mixed|boxes` (default mixed: boxes, balls and cylinders), `?seed=N`,
+`?ground=flat|hills|bowl`, `?cubes=0.5|1|2|mixed` (the Ground is made of cubes, like a voxel world, of that size in metres, or 8 m tiles
+of each), `?shapes=mixed|boxes` (default mixed: boxes, balls and cylinders), `?seed=N`,
 `?dpr=N` (drawing resolution, default `min(devicePixelRatio, 2)`), `?shadows=1`. The line at the top shows the frame
 rate now and the lowest in the last 5 seconds, the milliseconds spent on physics and on drawing each frame, and how
 many Blocks are left and awake. Links there switch Block counts, Ground, shapes and the Autopilot.

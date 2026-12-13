@@ -8,7 +8,7 @@
 //   --seconds 30             game seconds to simulate for each
 //   --no-sleep               also run each count with every Block kept awake (the worst case)
 //   --grounds flat,hills     which Grounds (flat, hills, bowl; default flat)
-//   --cubes                  make the Ground of Ground Cubes
+//   --cubes 0.5,1,2,mixed    make the Ground of Ground Cubes of these sizes (default: smooth Ground)
 //   --shapes boxes,mixed     boxes only, or boxes, balls and cylinders (default boxes)
 //
 // Node runs the same Rapier WebAssembly the page does, so these are the page's physics costs on this machine's CPU.
@@ -27,13 +27,14 @@ const counts = arg('counts', '250,500,1000,2000,4000,8000').split(',').map(Numbe
 const seconds = Number(arg('seconds', 30));
 const modes = process.argv.includes('--no-sleep') ? [true, false] : [true];
 const grounds = arg('grounds', 'flat').split(',');
-const cubes = process.argv.includes('--cubes');
+const cubeSizes = arg('cubes', '0').split(',').map((c) => (c === 'mixed' ? c : Number(c)));
 const shapes = arg('shapes', 'boxes').split(',');
 
 await initPhysics();
 console.log(`Node ${process.version}, ${os.cpus()[0].model}, ${seconds} game seconds per run\n`);
 const rows = [];
 for (const ground of grounds)
+for (const cubes of cubeSizes)
 for (const shape of shapes)
 for (const sleep of modes) {
   for (const n of counts) {
@@ -48,7 +49,7 @@ for (const sleep of modes) {
       const physics = performance.now() - t0;
       steps.push({ physics, awake: world.counts().awake });
     }
-    rows.push({ n, ground: cubes ? `${ground} cubes` : ground, shapes: shape, sleep: sleep ? 'yes' : 'no', ...summarise(steps), swallowed: world.stats.swallowed, holeR: world.hole.r });
+    rows.push({ n, ground: cubes ? `${ground}, ${cubes} cubes` : ground, shapes: shape, sleep: sleep ? 'yes' : 'no', ...summarise(steps), swallowed: world.stats.swallowed, holeR: world.hole.r });
     world.free();
     console.error(`done: ${n} Blocks, ${ground}, ${shape}, sleep ${sleep}`);
   }

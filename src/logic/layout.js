@@ -52,8 +52,9 @@ function rotate(q, v) {
  * @param {boolean} [options.stepped]  the Ground is Ground Cubes: plots stay level, and each stack of Blocks stands
  *   on the highest Ground under it
  * @returns {{shape:'box'|'ball'|'cylinder', x:number,y:number,z:number, q:{x:number,y:number,z:number,w:number},
- *   sx:number,sy:number,sz:number, colour:number}[]} exactly `count` Blocks resting on the Ground (x, y, z is the
- *   centre), none overlapping. A ball's size is its diameter on every axis; a cylinder stands along its y axis.
+ *   sx:number,sy:number,sz:number, colour:number, level:boolean}[]} exactly `count` Blocks resting on the Ground
+ *   (x, y, z is the centre), none overlapping. A ball's size is its diameter on every axis; a cylinder stands along its
+ *   y axis. `level` is false for a Block on Ground Cubes whose footprint spans a ledge.
  */
 export function layoutBlocks({ count, seed = 1, height = () => 0, round = false, stepped = false }) {
   const rand = mulberry32(seed);
@@ -93,15 +94,23 @@ export function layoutBlocks({ count, seed = 1, height = () => 0, round = false,
       if (out.length >= count) return;
       const p = rotate(tilt, { x, y, z });
       let by = base.y;
+      let level = true;
       if (stepped) {
         // On Ground Cubes, stand on the highest cube top under the Block's footprint.
         const r = Math.max(sx, sz) / 2;
         by = -Infinity;
-        for (const [dx, dz] of [[-r, -r], [r, -r], [-r, r], [r, r], [0, 0]]) by = Math.max(by, height(base.x + p.x + dx, base.z + p.z + dz));
+        let lowest = Infinity;
+        for (let a = -2; a <= 2; a++)
+          for (let b = -2; b <= 2; b++) {
+            const g = height(base.x + p.x + (a * r * 0.98) / 2, base.z + p.z + (b * r * 0.98) / 2);
+            by = Math.max(by, g);
+            lowest = Math.min(lowest, g);
+          }
+        level = lowest === by;
         by += 0.002;
       }
       out.push({
-        shape, x: base.x + p.x, y: by + p.y, z: base.z + p.z, q: qMul(tilt, qYaw(yaw)), sx, sy, sz, colour: c,
+        shape, x: base.x + p.x, y: by + p.y, z: base.z + p.z, q: qMul(tilt, qYaw(yaw)), sx, sy, sz, colour: c, level,
       });
     };
     const kind = rand();

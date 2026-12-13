@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { RULES } from '../logic/rules.js';
-import { groundHeightGlsl } from '../logic/ground.js';
+import { groundHeightGlsl, cubeColumns } from '../logic/ground.js';
 
 export function createRenderer(canvas, world, { dpr = Math.min(devicePixelRatio, 2), shadows = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance' });
@@ -33,7 +33,7 @@ export function createRenderer(canvas, world, { dpr = Math.min(devicePixelRatio,
 
   // Shaders share the Ground's height, written in GLSL by ground.js, and the Hole's place and size.
   const holeUniform = { value: new THREE.Vector3() }; // x, z, radius
-  const groundGlsl = groundHeightGlsl(world.ground, world.cube);
+  const groundGlsl = groundHeightGlsl(world.ground, world.cubes || 0);
   /** Adds a world-position varying to a built-in material and discards fragments where `cut` says. */
   function cutAway(material, cut) {
     material.onBeforeCompile = (shader) => {
@@ -51,11 +51,13 @@ export function createRenderer(canvas, world, { dpr = Math.min(devicePixelRatio,
   // The Ground, out beyond the Arena into the fog: a smooth grid shaped like the Ground, or the faces of the Ground
   // Cubes that show.
   const extent = RULES.arenaHalf + 40;
-  const groundGeometry = world.cube ? cubeGroundGeometry(world.height, extent, world.cube) : smoothGroundGeometry(world.height, extent);
+  const groundGeometry = world.cubes
+    ? cubeGroundGeometry(world.height, extent, world.cubes)
+    : smoothGroundGeometry(world.height, extent);
   const ground = new THREE.Mesh(
     groundGeometry,
     cutAway(
-      new THREE.MeshLambertMaterial(world.cube ? { vertexColors: true } : { color: 0x9ccc65 }),
+      new THREE.MeshLambertMaterial(world.cubes ? { vertexColors: true } : { color: 0x9ccc65 }),
       'distance(vWorld.xz, hole.xy) < hole.z',
     ),
   );
@@ -64,11 +66,18 @@ export function createRenderer(canvas, world, { dpr = Math.min(devicePixelRatio,
   const groundCompile = ground.material.onBeforeCompile;
   ground.material.onBeforeCompile = (shader, r) => {
     groundCompile(shader, r);
+    if (world.cubes) {
+      // Each vertex carries its column's cube size, for the lines.
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float cube;\nvarying float vCube;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvCube = cube;');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vCube;');
+    }
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
-      world.cube
+      world.cubes
         ? `#include <color_fragment>
-      vec3 cell = vWorld / ${world.cube.toFixed(4)};
+      vec3 cell = vWorld / vCube;
       // Along the axis the face looks down, the coordinate doesn't change across the face: no line from that one.
       vec3 fw = fwidth(cell);
       vec3 line = abs(fract(cell - 0.5) - 0.5) / max(fw, vec3(1e-4)) + step(fw, vec3(1e-5)) * 1e6;
@@ -183,42 +192,41 @@ function smoothGroundGeometry(height, extent) {
   return g;
 }
 
-// The Ground Cubes as one mesh of the faces that show: each column's top, grass green, and its sides where the
-// neighbouring column is lower, earth brown. Each column's colours vary a little, so neighbours tell apart.
-function cubeGroundGeometry(height, extent, cube) {
-  const n = Math.ceil(extent / cube);
-  const top = (i, j) => height((i + 0.5) * cube, (j + 0.5) * cube);
-  const pos = [], nrm = [], col = [], idx = [];
+// The Ground Cubes as one mesh of the faces that show: each column's top, grass green, and its sides down to the lowest
+// Ground just across them, earth brown. Each column's colours vary a little, so neighbours tell apart.
+function cubeGroundGeometry(height, extent, cubes) {
+  const pos = [], nrm = [], col = [], size = [], idx = [];
   const grass = new THREE.Color(0x8cc152), earth = new THREE.Color(0x9a7650), c = new THREE.Color();
-  const quad = (corners, normal, colour) => {
+  const quad = (corners, normal, colour, cube) => {
     const k = pos.length / 3;
     for (const v of corners) {
       pos.push(...v);
       nrm.push(...normal);
       col.push(colour.r, colour.g, colour.b);
+      size.push(cube);
     }
     idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
   };
-  for (let i = -n; i < n; i++)
-    for (let j = -n; j < n; j++) {
-      const x0 = i * cube, x1 = x0 + cube, z0 = j * cube, z1 = z0 + cube, y = top(i, j);
-      const shade = 0.94 + 0.12 * (((i * 73856093) ^ (j * 19349663)) >>> 0) / 4294967296;
-      quad([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]], [0, 1, 0], c.copy(grass).multiplyScalar(shade));
-      const side = c.copy(earth).multiplyScalar(shade);
-      // Each side, wound to face outwards, down to the neighbour's top.
-      const ny = top(i - 1, j);
-      if (ny < y) quad([[x0, ny, z0], [x0, ny, z1], [x0, y, z1], [x0, y, z0]], [-1, 0, 0], side);
-      const py = top(i + 1, j);
-      if (py < y) quad([[x1, py, z1], [x1, py, z0], [x1, y, z0], [x1, y, z1]], [1, 0, 0], side);
-      const nz = top(i, j - 1);
-      if (nz < y) quad([[x1, nz, z0], [x0, nz, z0], [x0, y, z0], [x1, y, z0]], [0, 0, -1], side);
-      const pz = top(i, j + 1);
-      if (pz < y) quad([[x0, pz, z1], [x1, pz, z1], [x1, y, z1], [x0, y, z1]], [0, 0, 1], side);
+  for (const { x0, z0, size: s, top: y, sides } of cubeColumns(height, cubes, extent)) {
+    const x1 = x0 + s, z1 = z0 + s;
+    const h = Math.imul(Math.round(x0 * 2) | 0, 73856093) ^ Math.imul(Math.round(z0 * 2) | 0, 19349663);
+    const shade = 0.94 + (0.12 * (h >>> 0)) / 4294967296;
+    quad([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]], [0, 1, 0], c.copy(grass).multiplyScalar(shade), s);
+    const side = c.copy(earth).multiplyScalar(shade);
+    // Each side, wound to face outwards, down to the lowest Ground across it.
+    for (const { nx, nz, low: b } of sides) {
+      if (b >= y) continue;
+      if (nx < 0) quad([[x0, b, z0], [x0, b, z1], [x0, y, z1], [x0, y, z0]], [-1, 0, 0], side, s);
+      else if (nx > 0) quad([[x1, b, z1], [x1, b, z0], [x1, y, z0], [x1, y, z1]], [1, 0, 0], side, s);
+      else if (nz < 0) quad([[x1, b, z0], [x0, b, z0], [x0, y, z0], [x1, y, z0]], [0, 0, -1], side, s);
+      else quad([[x0, b, z1], [x1, b, z1], [x1, y, z1], [x0, y, z1]], [0, 0, 1], side, s);
     }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('cube', new THREE.Float32BufferAttribute(size, 1));
   g.setIndex(idx);
   return g;
 }

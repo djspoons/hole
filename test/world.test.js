@@ -143,3 +143,43 @@ test('on Ground Cubes, the Hole sweeping through Swallows Blocks, and none leave
     world.free();
   }
 });
+
+test('a sleeping Block an awake one lands on is woken, and does not sink into the Ground', () => {
+  // The awake one (marked as laid out over a ledge, so it starts awake) rests half on the sleeping one's edge. Without
+  // the wake-up in world.js the lower one sinks 0.6 m into the Ground.
+  const below = crate(5, 0, 0.49);
+  const above = { ...crate(5.3, 0, 0.49, 0.745), level: false };
+  const world = createWorld({ layout: [below, above] });
+  let lowest = Infinity;
+  for (let i = 0; i < 60; i++) {
+    world.step();
+    lowest = Math.min(lowest, world.blocks[0].body.translation().y);
+  }
+  assert.ok(lowest > 0.2, `the lower Block sank to ${lowest.toFixed(2)}`);
+  world.free();
+});
+
+test('on Ground Cubes, a Block laid out mostly over a ledge tips off it', () => {
+  const h = groundHeight('hills', 1);
+  // Find a ledge: a column one cube higher than the next one along x.
+  let edge = null;
+  for (let x = 3.5; x < 30 && !edge; x += 1) if (h(x, 0.5) - h(x + 1, 0.5) === 1) edge = { x: Math.ceil(x), top: h(x, 0.5) };
+  assert.ok(edge, 'found a ledge');
+  // A 0.6 m crate standing on the high column's edge, its centre 0.2 m out over the drop.
+  const spec = { ...crate(edge.x + 0.2, 0.5, 0.6, edge.top + 0.302), level: false };
+  const world = createWorld({ ground: 'hills', cubes: 1, layout: [spec] });
+  run(world, 2);
+  assert.ok(world.blocks[0].body.translation().y < edge.top, 'it fell to the lower column');
+  world.free();
+});
+
+test('Ground Cubes of mixed sizes: the town settles, and the Hole sweeping through loses nothing', () => {
+  const world = createWorld({ blocks: 1500, ground: 'hills', cubes: 'mixed', round: true });
+  // Blocks laid out over ledges tumble off first; give them time.
+  run(world, 6);
+  assert.ok(world.counts().awake < 20, `${world.counts().awake} Blocks moving`);
+  const swallowed = run(world, 20, (i) => world.steer(Math.cos(i / 80) * (4 + i / 200), Math.sin(i / 80) * (4 + i / 200)));
+  assert.ok(swallowed.length > 30, `Swallowed ${swallowed.length}`);
+  assert.equal(world.stats.lost, 0);
+  world.free();
+});

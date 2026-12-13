@@ -13,7 +13,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { RULES } from './rules.js';
 import { layoutBlocks } from './layout.js';
-import { groundHeight } from './ground.js';
+import { groundHeight, cubeColumns } from './ground.js';
 
 // The Ground as a triangle mesh over a square grid of `cell`-metre squares, `half` metres from the centre to each edge.
 function groundMesh(height, half, cell) {
@@ -38,19 +38,20 @@ function groundMesh(height, half, cell) {
   return RAPIER.ColliderDesc.trimesh(vertices, indices);
 }
 
-// The Ground as Ground Cubes: each column of the grid, `half` metres from the centre to each edge, filled from its top
-// down to the lowest neighbouring column's top, so every face that shows is solid. (Below that, nothing can reach.)
-function groundVoxels(height, half, cube) {
-  const n = Math.ceil(half / cube);
-  const top = (i, j) => Math.round(height((i + 0.5) * cube, (j + 0.5) * cube) / cube); // in cubes
-  const coords = [];
-  for (let i = -n; i < n; i++)
-    for (let j = -n; j < n; j++) {
-      const t = top(i, j);
-      const low = Math.min(t, top(i - 1, j), top(i + 1, j), top(i, j - 1), top(i, j + 1));
-      for (let k = Math.min(low, t - 1); k < t; k++) coords.push(i, k, j);
-    }
-  return RAPIER.ColliderDesc.voxels(new Int32Array(coords), { x: cube, y: cube, z: cube });
+// The Ground as Ground Cubes: one voxel collider per cube size (Rapier's voxel shape smooths over the edges between
+// neighbouring voxels, so a Block slides across level cubes without catching). Each column is filled from its top
+// down to the lowest top just across its sides, so every face that shows is solid; nothing can reach below that.
+function groundVoxels(height, half, cubes) {
+  const bySize = new Map();
+  for (const col of cubeColumns(height, cubes, half)) {
+    const c = col.size;
+    if (!bySize.has(c)) bySize.set(c, []);
+    const coords = bySize.get(c);
+    const i = Math.round(col.x0 / c), j = Math.round(col.z0 / c), t = Math.round(col.top / c);
+    const low = Math.floor(Math.min(...col.sides.map((s) => s.low)) / c + 1e-6);
+    for (let k = Math.min(low, t - 1); k < t; k++) coords.push(i, k, j);
+  }
+  return [...bySize].map(([c, coords]) => RAPIER.ColliderDesc.voxels(new Int32Array(coords), { x: c, y: c, z: c }));
 }
 
 function smallestFaceHalfDiagonal(a, b, c) {
@@ -78,7 +79,8 @@ const RIM_GROUPS = groups(RIM, FALLING);
  * @param {number} options.blocks  how many Blocks to lay out
  * @param {number} [options.seed]  layout seed; the same seed gives the same Level
  * @param {'flat'|'hills'|'bowl'} [options.ground]  the Ground's shape (ground.js)
- * @param {boolean} [options.cubes]  make the Ground of Ground Cubes, like a voxel world (ground.js)
+ * @param {number|'mixed'|false} [options.cubes]  make the Ground of Ground Cubes, like a voxel world: their size in
+ *   metres, or `mixed` for tiles of different sizes (ground.js). true means RULES.groundCube.
  * @param {boolean} [options.round]  add balls and cylinders to the town
  * @param {object[]} [options.layout]  the Blocks themselves, as layoutBlocks returns them, in place of a laid-out
  *   town (for tests)
@@ -86,18 +88,18 @@ const RIM_GROUPS = groups(RIM, FALLING);
  *   benchmarks' worst case, as if everything in the Level were moving at once.
  */
 export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = false, round = false, layout, sleep = true }) {
-  const cube = cubes ? RULES.groundCube : 0;
-  const height = groundHeight(ground, cube);
+  if (cubes === true) cubes = RULES.groundCube;
+  const height = groundHeight(ground, cubes || 0);
   const world = new RAPIER.World({ x: 0, y: -RULES.gravity, z: 0 });
   world.timestep = RULES.step;
 
   const half = RULES.arenaHalf;
-  const groundDesc = cubes
-    ? groundVoxels(height, half + 20, cube)
+  const groundDescs = cubes
+    ? groundVoxels(height, half + 20, cubes)
     : ground === 'flat'
-      ? RAPIER.ColliderDesc.cuboid(half + 20, 1, half + 20).setTranslation(0, -1, 0)
-      : groundMesh(height, half + 20, RULES.groundCell);
-  world.createCollider(groundDesc.setFriction(RULES.friction).setCollisionGroups(GROUND_GROUPS));
+      ? [RAPIER.ColliderDesc.cuboid(half + 20, 1, half + 20).setTranslation(0, -1, 0)]
+      : [groundMesh(height, half + 20, RULES.groundCell)];
+  for (const d of groundDescs) world.createCollider(d.setFriction(RULES.friction).setCollisionGroups(GROUND_GROUPS));
 
   const hole = { x: 0, y: height(0, 0), z: 0, r: RULES.holeStartRadius, targetX: 0, targetZ: 0 };
   const rimBody = world.createRigidBody(
@@ -184,6 +186,7 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
       falling: false,
       swallowed: false,
       colour: spec.colour,
+      level: spec.level !== false,
     });
   }
   // Rapier makes each new body awake, and wakes a body when it finds a new contact. A laid-out Level starts at rest,
@@ -191,7 +194,23 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
   if (sleep) {
     world.step();
     // On sloping Ground, balls are left awake to roll downhill and settle.
-    for (const b of blocks) if ((ground === 'flat' && !cubes) || b.shape !== 'ball') b.body.sleep();
+    // On Ground Cubes, a Block laid out hanging over a ledge is left awake too, to tip off it if it will.
+    for (const b of blocks) if (((ground === 'flat' && !cubes) || b.shape !== 'ball') && b.level) b.body.sleep();
+  }
+
+  // Rapier can move a Block it put to sleep by hand (with sleep(), above) when an awake one presses on it, without
+  // waking it, and a sleeping Block has no contact with the Ground: it sinks into the Ground and then pops out, or falls
+  // through. So a sleeping Block that has moved since the last step is woken.
+  const last = new Float64Array(blocks.length * 3);
+  const remember = (b, p) => last.set([p.x, p.y, p.z], b.id * 3);
+  for (const b of blocks) remember(b, b.body.translation());
+  function wakeMovedSleepers() {
+    for (const b of blocks) {
+      if (b.swallowed) continue;
+      const p = b.body.translation(), k = b.id * 3;
+      if ((p.x !== last[k] || p.y !== last[k + 1] || p.z !== last[k + 2]) && b.body.isSleeping()) b.body.wakeUp();
+      remember(b, p);
+    }
   }
 
   const stats = { swallowed: 0, swallowedVolume: 0, lost: 0, steps: 0 };
@@ -288,7 +307,7 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
     blocks,
     hole,
     ground,
-    cube,
+    cubes,
     height,
     stats,
     /** Where the Hole heads; it moves there at holeSpeed. */
@@ -301,6 +320,7 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = 
       moveHole();
       sortFalling();
       world.step();
+      wakeMovedSleepers();
       stats.steps++;
       return swallow();
     },
