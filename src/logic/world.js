@@ -38,6 +38,21 @@ function groundMesh(height, half, cell) {
   return RAPIER.ColliderDesc.trimesh(vertices, indices);
 }
 
+// The Ground as Ground Cubes: each column of the grid, `half` metres from the centre to each edge, filled from its top
+// down to the lowest neighbouring column's top, so every face that shows is solid. (Below that, nothing can reach.)
+function groundVoxels(height, half, cube) {
+  const n = Math.ceil(half / cube);
+  const top = (i, j) => Math.round(height((i + 0.5) * cube, (j + 0.5) * cube) / cube); // in cubes
+  const coords = [];
+  for (let i = -n; i < n; i++)
+    for (let j = -n; j < n; j++) {
+      const t = top(i, j);
+      const low = Math.min(t, top(i - 1, j), top(i + 1, j), top(i, j - 1), top(i, j + 1));
+      for (let k = Math.min(low, t - 1); k < t; k++) coords.push(i, k, j);
+    }
+  return RAPIER.ColliderDesc.voxels(new Int32Array(coords), { x: cube, y: cube, z: cube });
+}
+
 function smallestFaceHalfDiagonal(a, b, c) {
   const [x, y] = [a, b, c].sort((p, q) => p - q);
   return Math.hypot(x, y) / 2;
@@ -63,20 +78,23 @@ const RIM_GROUPS = groups(RIM, FALLING);
  * @param {number} options.blocks  how many Blocks to lay out
  * @param {number} [options.seed]  layout seed; the same seed gives the same Level
  * @param {'flat'|'hills'|'bowl'} [options.ground]  the Ground's shape (ground.js)
+ * @param {boolean} [options.cubes]  make the Ground of Ground Cubes, like a voxel world (ground.js)
  * @param {boolean} [options.round]  add balls and cylinders to the town
  * @param {object[]} [options.layout]  the Blocks themselves, as layoutBlocks returns them, in place of a laid-out
  *   town (for tests)
  * @param {boolean} [options.sleep]  let Blocks at rest sleep (the default). false keeps every Block awake: the
  *   benchmarks' worst case, as if everything in the Level were moving at once.
  */
-export function createWorld({ blocks: count, seed = 1, ground = 'flat', round = false, layout, sleep = true }) {
-  const height = groundHeight(ground);
+export function createWorld({ blocks: count, seed = 1, ground = 'flat', cubes = false, round = false, layout, sleep = true }) {
+  const cube = cubes ? RULES.groundCube : 0;
+  const height = groundHeight(ground, cube);
   const world = new RAPIER.World({ x: 0, y: -RULES.gravity, z: 0 });
   world.timestep = RULES.step;
 
   const half = RULES.arenaHalf;
-  const groundDesc =
-    ground === 'flat'
+  const groundDesc = cubes
+    ? groundVoxels(height, half + 20, cube)
+    : ground === 'flat'
       ? RAPIER.ColliderDesc.cuboid(half + 20, 1, half + 20).setTranslation(0, -1, 0)
       : groundMesh(height, half + 20, RULES.groundCell);
   world.createCollider(groundDesc.setFriction(RULES.friction).setCollisionGroups(GROUND_GROUPS));
@@ -100,15 +118,18 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', round = 
       const cx = Math.cos(a) * (r + t / 2), cz = Math.sin(a) * (r + t / 2);
       // The wall's long side runs along the tangent: rotate it about y so its local x axis is the tangent.
       const yaw = -a + Math.PI / 2;
-      const desc = RAPIER.ColliderDesc.cuboid(halfWidth, depth / 2, t / 2)
-        .setTranslation(cx, -depth / 2, cz)
+      // Each wall reaches wallReach below the shaft's floor too: on sloping Ground a wall's top can sit higher than
+      // the Hole's centre, and its bottom must still meet the floor, or a Block could slip out under it.
+      const wall = depth + RULES.wallReach;
+      const desc = RAPIER.ColliderDesc.cuboid(halfWidth, wall / 2, t / 2)
+        .setTranslation(cx, -wall / 2, cz)
         .setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) })
         // Frictionless, or the moving Rim drags whatever rests on its top edge along with the Hole.
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setCollisionGroups(RIM_GROUPS);
       rimColliders.push(world.createCollider(desc, rimBody));
-      rimSpots.push({ x: cx, z: cz });
+      rimSpots.push({ x: cx, z: cz, top: height(hole.x + cx, hole.z + cz) });
     }
     const floor = RAPIER.ColliderDesc.cuboid(r + t, 0.5, r + t)
       .setTranslation(0, -depth - 0.5, 0)
@@ -120,7 +141,7 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', round = 
 
   /** @type {{id:number, body:any, size:{x:number,y:number,z:number}, fits:boolean, falling:boolean, colour:number, swallowed:boolean}[]} */
   const blocks = [];
-  for (const spec of layout ?? layoutBlocks({ count, seed, height, round })) {
+  for (const spec of layout ?? layoutBlocks({ count, seed, height, round, stepped: cubes })) {
     const shape = spec.shape ?? 'box';
     const body = world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
@@ -170,7 +191,7 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', round = 
   if (sleep) {
     world.step();
     // On sloping Ground, balls are left awake to roll downhill and settle.
-    for (const b of blocks) if (ground === 'flat' || b.shape !== 'ball') b.body.sleep();
+    for (const b of blocks) if ((ground === 'flat' && !cubes) || b.shape !== 'ball') b.body.sleep();
   }
 
   const stats = { swallowed: 0, swallowedVolume: 0, lost: 0, steps: 0 };
@@ -191,13 +212,18 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', round = 
     hole.z = Math.max(-lim, Math.min(lim, hole.z));
     // The Rim's body sits at Ground level under the Hole's centre. On sloping Ground each wall is raised or lowered
     // so its top meets the Ground where the wall is: its top edge then follows the Ground round the Hole's edge.
-    hole.y = height(hole.x, hole.z);
+    // Both move up or down at most rimClimb metres a second, so a step in Ground Cubes doesn't jolt the Rim (a jolt
+    // flings whatever is in the shaft).
+    const climb = RULES.rimClimb * RULES.step;
+    const toward = (y, target) => y + Math.max(-climb, Math.min(climb, target - y));
+    hole.y = toward(hole.y, height(hole.x, hole.z));
     rimBody.setNextKinematicTranslation({ x: hole.x, y: hole.y, z: hole.z });
-    if (ground !== 'flat') {
+    if (ground !== 'flat' || cubes) {
       for (let i = 0; i < rimSpots.length; i++) {
-        const { x, z } = rimSpots[i];
-        const top = height(hole.x + x, hole.z + z) - hole.y;
-        rimColliders[i].setTranslationWrtParent({ x, y: top - RULES.holeDepth / 2, z });
+        const spot = rimSpots[i];
+        spot.top = toward(spot.top ?? hole.y, height(hole.x + spot.x, hole.z + spot.z));
+        const y = spot.top - hole.y - (RULES.holeDepth + RULES.wallReach) / 2;
+        rimColliders[i].setTranslationWrtParent({ x: spot.x, y, z: spot.z });
       }
     }
   }
@@ -262,6 +288,7 @@ export function createWorld({ blocks: count, seed = 1, ground = 'flat', round = 
     blocks,
     hole,
     ground,
+    cube,
     height,
     stats,
     /** Where the Hole heads; it moves there at holeSpeed. */

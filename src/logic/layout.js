@@ -49,11 +49,13 @@ function rotate(q, v) {
  * @param {number} [options.seed]
  * @param {(x:number, z:number) => number} [options.height]  the Ground's height (ground.js); flat by default
  * @param {boolean} [options.round]  add balls and cylinders to the boxes
+ * @param {boolean} [options.stepped]  the Ground is Ground Cubes: plots stay level, and each stack of Blocks stands
+ *   on the highest Ground under it
  * @returns {{shape:'box'|'ball'|'cylinder', x:number,y:number,z:number, q:{x:number,y:number,z:number,w:number},
  *   sx:number,sy:number,sz:number, colour:number}[]} exactly `count` Blocks resting on the Ground (x, y, z is the
  *   centre), none overlapping. A ball's size is its diameter on every axis; a cylinder stands along its y axis.
  */
-export function layoutBlocks({ count, seed = 1, height = () => 0, round = false }) {
+export function layoutBlocks({ count, seed = 1, height = () => 0, round = false, stepped = false }) {
   const rand = mulberry32(seed);
   const pick = (xs) => xs[Math.floor(rand() * xs.length)];
   const out = [];
@@ -70,26 +72,36 @@ export function layoutBlocks({ count, seed = 1, height = () => 0, round = false 
     if (out.length >= count) break;
     const cx = i * plot, cz = j * plot;
     // Each plot sits on the Ground's tangent plane at its centre, tilted with the slope.
-    const n = groundNormal(height, cx, cz);
+    const n = stepped ? { x: 0, y: 1, z: 0 } : groundNormal(height, cx, cz);
     const tilt = qUpTo(n);
     // In a hollow the Ground curves up above that plane towards the plot's edges: lift the plot clear of it, so
     // nothing starts sunk into the Ground. (It then settles the last few millimetres.)
     let lift = 0;
     const h0 = height(cx, cz);
-    for (let a = -2; a <= 2; a++)
-      for (let b = -2; b <= 2; b++) {
-        const dx = a * 0.8, dz = b * 0.8;
-        const plane = h0 - (n.x * dx + n.z * dz) / n.y;
-        lift = Math.max(lift, height(cx + dx, cz + dz) - plane);
-      }
+    if (!stepped) {
+      for (let a = -2; a <= 2; a++)
+        for (let b = -2; b <= 2; b++) {
+          const dx = a * 0.8, dz = b * 0.8;
+          const plane = h0 - (n.x * dx + n.z * dz) / n.y;
+          lift = Math.max(lift, height(cx + dx, cz + dz) - plane);
+        }
+    }
     const base = { x: cx, y: h0 + lift + (lift > 0 ? 0.005 : 0), z: cz };
     const colour = pick(PALETTE);
     // (x, y, z) here are in the plot's own frame: y up from the Ground, the plot's centre at x = z = 0.
     const add = (shape, x, y, z, sx, sy, sz, yaw = 0, c = colour) => {
       if (out.length >= count) return;
       const p = rotate(tilt, { x, y, z });
+      let by = base.y;
+      if (stepped) {
+        // On Ground Cubes, stand on the highest cube top under the Block's footprint.
+        const r = Math.max(sx, sz) / 2;
+        by = -Infinity;
+        for (const [dx, dz] of [[-r, -r], [r, -r], [-r, r], [r, r], [0, 0]]) by = Math.max(by, height(base.x + p.x + dx, base.z + p.z + dz));
+        by += 0.002;
+      }
       out.push({
-        shape, x: base.x + p.x, y: base.y + p.y, z: base.z + p.z, q: qMul(tilt, qYaw(yaw)), sx, sy, sz, colour: c,
+        shape, x: base.x + p.x, y: by + p.y, z: base.z + p.z, q: qMul(tilt, qYaw(yaw)), sx, sy, sz, colour: c,
       });
     };
     const kind = rand();

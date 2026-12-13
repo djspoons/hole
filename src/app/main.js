@@ -7,6 +7,7 @@
 //   ?blocks=N     how many Blocks (default 1000)
 //   ?auto=1       the Autopilot steers the Hole on an outward spiral (what the benchmarks run)
 //   ?ground=flat|hills|bowl   the Ground's shape (default flat)
+//   ?cubes=1      the Ground is made of Ground Cubes, like a voxel world
 //   ?shapes=mixed|boxes       boxes, balls and cylinders (the default), or boxes only
 //   ?seed=N       the layout's seed
 //   ?dpr=N        drawing resolution; default min(devicePixelRatio, 2)
@@ -25,6 +26,7 @@ const settings = {
   auto: params.get('auto') === '1',
   seed: num('seed', 1),
   ground: params.get('ground') ?? 'flat',
+  cubes: params.get('cubes') === '1',
   shapes: params.get('shapes') ?? 'mixed',
   dpr: num('dpr', Math.min(devicePixelRatio, 2)),
   shadows: params.get('shadows') === '1',
@@ -35,6 +37,7 @@ const world = createWorld({
   blocks: settings.blocks,
   seed: settings.seed,
   ground: settings.ground,
+  cubes: settings.cubes,
   round: settings.shapes !== 'boxes',
 });
 const canvas = document.getElementById('view');
@@ -75,6 +78,7 @@ const group = (label, items) => {
 };
 group('Blocks:', [250, 500, 1000, 2000, 4000, 8000].map((n) => link('blocks', n, n, n === settings.blocks)));
 group('Ground:', ['flat', 'hills', 'bowl'].map((g) => link('ground', g, g, g === settings.ground)));
+group('', [link('cubes', settings.cubes ? null : '1', settings.cubes ? 'Cubes on' : 'Cubes off', settings.cubes)]);
 group('Shapes:', ['mixed', 'boxes'].map((g) => link('shapes', g, g, g === settings.shapes)));
 group('', [link('auto', settings.auto ? null : '1', settings.auto ? 'Autopilot on' : 'Autopilot off', settings.auto)]);
 

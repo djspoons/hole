@@ -126,3 +126,20 @@ test('on hills, loose balls roll downhill, then come to rest', () => {
   assert.ok(world.counts().awake < 60, `${world.counts().awake} Blocks still moving`);
   world.free();
 });
+
+test('on Ground Cubes, a laid-out town starts at rest on the cube tops', () => {
+  const world = createWorld({ blocks: 1000, ground: 'hills', cubes: true, round: true });
+  run(world, 2);
+  assert.ok(world.counts().awake < 10, `${world.counts().awake} Blocks moving`);
+  world.free();
+});
+
+test('on Ground Cubes, the Hole sweeping through Swallows Blocks, and none leave the world', () => {
+  for (const ground of ['hills', 'bowl']) {
+    const world = createWorld({ blocks: 1500, ground, cubes: true });
+    const swallowed = run(world, 20, (i) => world.steer(Math.cos(i / 80) * (4 + i / 200), Math.sin(i / 80) * (4 + i / 200)));
+    assert.ok(swallowed.length > 50, `${ground}: Swallowed ${swallowed.length}`);
+    assert.equal(world.stats.lost, 0, `${ground}: Blocks lost`);
+    world.free();
+  }
+});

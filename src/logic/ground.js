@@ -6,6 +6,9 @@
 // rolls ends up in the middle. Gentle on purpose: boxes (friction 0.6) hold on any slope here.
 //
 // The page draws the same shape on the GPU, so each Ground also gives its height function as GLSL (render.js).
+//
+// Any of them can be made of Ground Cubes instead, like a voxel world: the Ground is then columns of cubes on a grid,
+// each as tall as the smooth Ground at the column's centre, rounded to whole cubes.
 
 export const GROUNDS = {
   flat: { height: () => 0, glsl: 'return 0.0;' },
@@ -21,11 +24,31 @@ export const GROUNDS = {
   },
 };
 
-/** @returns {(x:number, z:number) => number} */
-export function groundHeight(kind) {
+/**
+ * @param {string} kind  flat, hills or bowl
+ * @param {number} [cube]  the Ground Cubes' size; 0 (the default) for smooth Ground
+ * @returns {(x:number, z:number) => number}
+ */
+export function groundHeight(kind, cube = 0) {
   const g = GROUNDS[kind];
   if (!g) throw new Error(`unknown ground ${kind}`);
-  return g.height;
+  if (!cube) return g.height;
+  return (x, z) => {
+    const cx = (Math.floor(x / cube) + 0.5) * cube, cz = (Math.floor(z / cube) + 0.5) * cube;
+    return Math.round(g.height(cx, cz) / cube) * cube;
+  };
+}
+
+/** The same as groundHeight, as GLSL: defines float groundHeight(vec2 p), p being (x, z). */
+export function groundHeightGlsl(kind, cube = 0) {
+  const raw = `float smoothHeight(vec2 p) { ${GROUNDS[kind].glsl} }`;
+  if (!cube) return `${raw}\nfloat groundHeight(vec2 p) { return smoothHeight(p); }`;
+  const c = cube.toFixed(4);
+  return `${raw}
+float groundHeight(vec2 p) {
+  vec2 centre = (floor(p / ${c}) + 0.5) * ${c};
+  return floor(smoothHeight(centre) / ${c} + 0.5) * ${c};
+}`;
 }
 
 /** The unit normal of the Ground at (x, z), by finite differences. */

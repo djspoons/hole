@@ -14,6 +14,8 @@ export const RULES = Object.freeze({
   rollDamping: 1.5,
   /** Grid size of a curved Ground's triangle mesh, metres. */
   groundCell: 1,
+  /** The size of a Ground Cube, when the Ground is made of them. */
+  groundCube: 1,
   /** A Block that drops below this height without being over the Hole has left the world. */
   lostBelow: -30,
 
@@ -30,5 +32,9 @@ export const RULES = Object.freeze({
   holeDepth: 6,
   swallowDepth: 2.5,
   rimSegments: 24,
+  /** How fast the Rim may rise or sink to follow the Ground, metres per second. */
+  rimClimb: 4,
+  /** How far the Rim's walls reach below the shaft's floor (see world.js). */
+  wallReach: 4,
   rimThickness: 0.5,
 });
