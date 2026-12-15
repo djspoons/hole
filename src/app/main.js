@@ -108,23 +108,28 @@ let hudAt = 0;
 // slowFrame ms after the one before; its time is the previous frame's work and the gap after it.
 const gc = createGcWatch();
 const slowFrame = 20;
-const slow = { pending: [], total: 0, withGc: 0 };
+const slow = { pending: [], total: 0, withGc: 0, physics: 0, draw: 0, steps: 0, awake: 0, callback: 0 };
 stats.slow = slow;
 let frameNo = 0;
 const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '–');
 let sink = null; // keeps the last of ?garbage's objects alive until the next frame
+let lastCallback = 0; // ms the last frame's whole callback took, all of this function
 function frame(t) {
+  const start = performance.now();
   requestAnimationFrame(frame);
   const dt = lastT === null ? RULES.step * 1000 : t - lastT;
   lastT = t;
   frameNo++;
   gc?.tick(frameNo);
-  if (dt > slowFrame && frameNo > 2) slow.pending.push({ frame: frameNo - 1, dt, at: t });
+  if (dt > slowFrame && frameNo > 2) slow.pending.push({ frame: frameNo - 1, dt, at: t, work: stats.frames.at(-1), callback: lastCallback });
   // A collection's report comes a little later: judge each slow frame half a second on.
   while (slow.pending.length && slow.pending[0].at < t - 500) {
     const f = slow.pending.shift();
     slow.total++;
     if (gc?.ranAfter(f.frame)) slow.withGc++;
+    // What the slow frame's own work was (the frame before the gap).
+    if (f.work) for (const k of ['physics', 'draw', 'steps', 'awake']) slow[k] += f.work[k];
+    slow.callback += f.callback;
   }
   if (settings.garbage) {
     const junk = [];
@@ -165,7 +170,13 @@ function frame(t) {
       `draw ${avg('draw').toFixed(1)} ms · ${left} Blocks, ${awake} awake · ${world.stats.swallowed} Swallowed${settled}` +
       (gc
         ? ` · GC in ${pct(gc.collections, frameNo)} of frames, ${pct(slow.withGc, slow.total)} of ${slow.total} slow (>${slowFrame} ms) ones`
-        : ' · GC not observable here');
+        : ' · GC not observable here') +
+      (slow.total
+        ? ` · slow frames averaged physics ${(slow.physics / slow.total).toFixed(1)} ms in ${(slow.steps / slow.total).toFixed(1)} ` +
+          `steps, draw ${(slow.draw / slow.total).toFixed(1)} ms, whole frame ${(slow.callback / slow.total).toFixed(1)} ms, ` +
+          `${Math.round(slow.awake / slow.total)} awake`
+        : '');
   }
+  lastCallback = performance.now() - start;
 }
 requestAnimationFrame(frame);
