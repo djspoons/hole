@@ -104,12 +104,14 @@ group('', [link('auto', settings.auto ? null : '1', settings.auto ? 'Autopilot o
 let lastT = null, carry = 0;
 const window5s = []; // [time, dt] over the last 5 seconds, for the lowest frame rate
 let hudAt = 0;
-// Slow frames, and whether a garbage collection ran in each (gcwatch.js). A frame is slow when it came more than
-// slowFrame ms after the one before; its time is the previous frame's work and the gap after it.
+// Slow frames in the last 10 seconds, and whether a garbage collection ran in each (gcwatch.js). A frame is slow when
+// it came more than slowFrame ms after the one before; its time is the previous frame's work and the gap after it.
+// Settling happens before the first frame, so it never counts.
 const gc = createGcWatch();
 const slowFrame = 20;
-const slow = { pending: [], total: 0, withGc: 0, physics: 0, draw: 0, steps: 0, awake: 0, callback: 0 };
-stats.slow = slow;
+const windowMs = 10000;
+const recentFrames = []; // { frame, at, dt, work, callback } for every frame in the window
+stats.recentFrames = recentFrames;
 let frameNo = 0;
 const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '–');
 let sink = null; // keeps the last of ?garbage's objects alive until the next frame
@@ -121,16 +123,9 @@ function frame(t) {
   lastT = t;
   frameNo++;
   gc?.tick(frameNo);
-  if (dt > slowFrame && frameNo > 2) slow.pending.push({ frame: frameNo - 1, dt, at: t, work: stats.frames.at(-1), callback: lastCallback });
-  // A collection's report comes a little later: judge each slow frame half a second on.
-  while (slow.pending.length && slow.pending[0].at < t - 500) {
-    const f = slow.pending.shift();
-    slow.total++;
-    if (gc?.ranAfter(f.frame)) slow.withGc++;
-    // What the slow frame's own work was (the frame before the gap).
-    if (f.work) for (const k of ['physics', 'draw', 'steps', 'awake']) slow[k] += f.work[k];
-    slow.callback += f.callback;
-  }
+  // This frame's dt is the gap after the previous frame's work: file it under the previous frame.
+  if (frameNo > 2) recentFrames.push({ frame: frameNo - 1, at: t, dt, work: stats.frames.at(-1), callback: lastCallback });
+  while (recentFrames.length && recentFrames[0].at < t - windowMs - 500) recentFrames.shift();
   if (settings.garbage) {
     const junk = [];
     for (let i = 0; i < settings.garbage * 1000; i++) junk.push({ i, s: [i, i] });
@@ -168,15 +163,29 @@ function frame(t) {
     hud.textContent =
       `${fps.toFixed(0)} fps now · ${worst.toFixed(0)} lowest (5 s) · physics ${avg('physics').toFixed(1)} ms · ` +
       `draw ${avg('draw').toFixed(1)} ms · ${left} Blocks, ${awake} awake · ${world.stats.swallowed} Swallowed${settled}` +
-      (gc
-        ? ` · GC in ${pct(gc.collections, frameNo)} of frames, ${pct(slow.withGc, slow.total)} of ${slow.total} slow (>${slowFrame} ms) ones`
-        : ' · GC not observable here') +
-      (slow.total
-        ? ` · slow frames averaged physics ${(slow.physics / slow.total).toFixed(1)} ms in ${(slow.steps / slow.total).toFixed(1)} ` +
-          `steps, draw ${(slow.draw / slow.total).toFixed(1)} ms, whole frame ${(slow.callback / slow.total).toFixed(1)} ms, ` +
-          `${Math.round(slow.awake / slow.total)} awake`
-        : '');
+      slowFramesLine(t);
   }
   lastCallback = performance.now() - start;
 }
 requestAnimationFrame(frame);
+
+/**
+ * The frame line's part on slow frames over the last 10 seconds. A collection's report comes a little after it runs,
+ * so the window ends half a second ago.
+ */
+function slowFramesLine(t) {
+  const judged = recentFrames.filter((f) => f.at < t - 500);
+  const slowOnes = judged.filter((f) => f.dt > slowFrame);
+  let line = gc
+    ? ` · last 10 s: GC in ${pct(judged.filter((f) => gc.ranAfter(f.frame)).length, judged.length)} of frames, ` +
+      `${pct(slowOnes.filter((f) => gc.ranAfter(f.frame)).length, slowOnes.length)} of ${slowOnes.length} slow (>${slowFrame} ms) ones`
+    : ` · last 10 s: ${slowOnes.length} slow (>${slowFrame} ms) frames; GC not observable here`;
+  if (slowOnes.length) {
+    const avg = (get) => slowOnes.reduce((sum, f) => sum + (f.work ? get(f) : 0), 0) / slowOnes.length;
+    line +=
+      ` · slow frames averaged physics ${avg((f) => f.work.physics).toFixed(1)} ms in ${avg((f) => f.work.steps).toFixed(1)} ` +
+      `steps, draw ${avg((f) => f.work.draw).toFixed(1)} ms, whole frame ${avg((f) => f.callback).toFixed(1)} ms, ` +
+      `${Math.round(avg((f) => f.work.awake))} awake`;
+  }
+  return line;
+}

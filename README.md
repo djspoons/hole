@@ -53,7 +53,7 @@ npm run build    # dist/, a static site
 `?ground=flat|hills|steep|bowl`, `?cubes=0.5|1|2|mixed` (the Ground is made of cubes, like a voxel world, of that size in metres, or 8 m tiles
 of each), `?shapes=mixed|boxes` (default mixed: boxes, balls and cylinders), `?seed=N`,
 `?dpr=N` (drawing resolution, default `min(devicePixelRatio, 2)`), `?shadows=1`, `?settle=0` (don't let the town settle before the first frame). `?garbage=N` makes N thousand throwaway objects a frame, to provoke garbage
-collection. The line at the top also says in what share of all frames, and of slow (over 20 ms) frames, a garbage
+collection. The line at the top also says, over the last 10 seconds, in what share of all frames and of slow (over 20 ms) frames a garbage
 collection ran (`src/app/gcwatch.js`): if slow frames have one much more often than frames in general, collection is
 behind them. The line at the top shows the frame
 rate now and the lowest in the last 5 seconds, the milliseconds spent on physics and on drawing each frame, and how
