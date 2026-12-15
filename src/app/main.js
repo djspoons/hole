@@ -14,12 +14,15 @@
 //   ?dpr=N        drawing resolution; default min(devicePixelRatio, 2)
 //   ?shadows=1    turn on shadows, to see what they cost
 //   ?settle=0     start drawing at once, without letting the town settle first
+//   ?garbage=N    make N thousand short-lived objects each frame, to see what garbage collection does to the frame
+//                 rate (gcwatch.js)
 
 import { initPhysics, createWorld } from '../logic/world.js';
 import { createAutopilot } from '../logic/autopilot.js';
 import { RULES } from '../logic/rules.js';
 import { createRenderer } from './render.js';
 import { listenForSteering } from './input.js';
+import { createGcWatch } from './gcwatch.js';
 
 const params = new URLSearchParams(location.search);
 const num = (k, d) => (params.has(k) ? Number(params.get(k)) : d);
@@ -33,6 +36,7 @@ const settings = {
   dpr: num('dpr', Math.min(devicePixelRatio, 2)),
   shadows: params.get('shadows') === '1',
   settle: params.get('settle') !== '0',
+  garbage: num('garbage', 0),
 };
 
 await initPhysics();
@@ -100,10 +104,33 @@ group('', [link('auto', settings.auto ? null : '1', settings.auto ? 'Autopilot o
 let lastT = null, carry = 0;
 const window5s = []; // [time, dt] over the last 5 seconds, for the lowest frame rate
 let hudAt = 0;
+// Slow frames, and whether a garbage collection ran in each (gcwatch.js). A frame is slow when it came more than
+// slowFrame ms after the one before; its time is the previous frame's work and the gap after it.
+const gc = createGcWatch();
+const slowFrame = 20;
+const slow = { pending: [], total: 0, withGc: 0 };
+stats.slow = slow;
+let frameNo = 0;
+const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '–');
+let sink = null; // keeps the last of ?garbage's objects alive until the next frame
 function frame(t) {
   requestAnimationFrame(frame);
   const dt = lastT === null ? RULES.step * 1000 : t - lastT;
   lastT = t;
+  frameNo++;
+  gc?.tick(frameNo);
+  if (dt > slowFrame && frameNo > 2) slow.pending.push({ frame: frameNo - 1, dt, at: t });
+  // A collection's report comes a little later: judge each slow frame half a second on.
+  while (slow.pending.length && slow.pending[0].at < t - 500) {
+    const f = slow.pending.shift();
+    slow.total++;
+    if (gc?.ranAfter(f.frame)) slow.withGc++;
+  }
+  if (settings.garbage) {
+    const junk = [];
+    for (let i = 0; i < settings.garbage * 1000; i++) junk.push({ i, s: [i, i] });
+    sink = junk;
+  }
 
   const t0 = performance.now();
   carry = Math.min(carry + dt / 1000, RULES.step * RULES.maxStepsPerFrame);
@@ -135,7 +162,10 @@ function frame(t) {
     const worst = 1000 / Math.max(...window5s.map(([, d]) => d));
     hud.textContent =
       `${fps.toFixed(0)} fps now · ${worst.toFixed(0)} lowest (5 s) · physics ${avg('physics').toFixed(1)} ms · ` +
-      `draw ${avg('draw').toFixed(1)} ms · ${left} Blocks, ${awake} awake · ${world.stats.swallowed} Swallowed${settled}`;
+      `draw ${avg('draw').toFixed(1)} ms · ${left} Blocks, ${awake} awake · ${world.stats.swallowed} Swallowed${settled}` +
+      (gc
+        ? ` · GC in ${pct(gc.collections, frameNo)} of frames, ${pct(slow.withGc, slow.total)} of ${slow.total} slow (>${slowFrame} ms) ones`
+        : ' · GC not observable here');
   }
 }
 requestAnimationFrame(frame);
